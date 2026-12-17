@@ -2,10 +2,12 @@
 //!
 //! Rows run from high to low, one per degree, labelled 1-7 in each octave and colored like the
 //! chords. Rows that are tones of the chord sounding at that moment are shaded, so it is easy to
-//! see which notes fit. Chromatic notes sit on their degree's row with a ♯ or ♭ mark.
+//! see which notes fit. Hovering a chord block or a palette chord marks its tones and rings the
+//! notes that fit it. Chromatic notes sit on their degree's row with a ♯ or ♭ mark.
 //!
 //! Mouse: click an empty spot to add a note (drag to place it), drag a note to move it, drag its
-//! right edge to resize, right-click to delete. The wheel scrolls up and down.
+//! right edge to resize, right-click to delete (or hold the right button and drag over
+//! notes to delete them all; Settings, Interface turns this off). The wheel scrolls up and down.
 
 use super::NumeralsEditor;
 use super::theme::*;
@@ -13,14 +15,20 @@ use crate::shared::AuditionMsg;
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use numerals_model::{Content, MAX_STEP, MIN_STEP, MelodyNote, Song, TICKS_PER_QUARTER, edit};
 use numerals_sequencer::Audition;
+use numerals_theory::scale::LETTERS;
 use numerals_theory::scale::accidental_str;
-use numerals_theory::{Key, build, degree_of_step, melody_pitch, step_of_pitch};
+use numerals_theory::{Key, build, degree_of_step, melody_pitch, step_of_pitch, step_spelling};
 
 pub(super) const ROW_H: f32 = 14.0;
-/// Rows shown at once: two octaves and a note.
-pub(super) const ROWS: i16 = 15;
-/// Width of the row-label column; the chord staff leaves the same room.
-pub(super) const LABEL_W: f32 = 22.0;
+/// Fewest rows shown at once: an octave and two more. The grid grows with the window.
+pub(super) const MIN_ROWS: i16 = 9;
+/// The most rows shown: three octaves.
+pub(super) const MAX_ROWS: i16 = 21;
+/// Width of the row-label column (a note name, then the degree); the chord staff leaves the
+/// same room.
+pub(super) const LABEL_W: f32 = 52.0;
+/// Width of the note-name part of the label column.
+const NAME_W: f32 = 30.0;
 const SNAP: u32 = edit::SIXTEENTH;
 /// Velocity for notes drawn or typed in.
 pub(super) const DRAWN_VELOCITY: u8 = 96;
@@ -43,6 +51,9 @@ pub(super) fn find_note(melody: &[MelodyNote], n: &MelodyNote) -> Option<usize> 
         .iter()
         .position(|m| m.start_tick == n.start_tick && m.step == n.step && m.alter == n.alter)
 }
+
+/// A hovered chord: its pitch classes, the hover colour, and its span if it is a chord block.
+type HoveredChord = (u16, Color32, Option<(u32, u32)>);
 
 /// Pitch classes of the chord sounding at each chord event, for row shading.
 fn chord_pcs(key: &Key, content: &Content) -> u16 {
@@ -77,8 +88,8 @@ impl NumeralsEditor {
         let top = self.melody_top.round() as i16;
         if step > top {
             self.melody_top = step as f32;
-        } else if step < top - ROWS + 1 {
-            self.melody_top = (step + ROWS - 1) as f32;
+        } else if step < top - self.melody_rows + 1 {
+            self.melody_top = (step + self.melody_rows - 1) as f32;
         }
     }
 
@@ -87,9 +98,11 @@ impl NumeralsEditor {
         let key = self.shared.store.song().active().key;
         self.edit(|song| {
             let s = song.active_mut();
-            if note.start_tick < s.len_ticks() {
+            // A note in the spare bar after the end adds that bar.
+            let end = edit::ensure_len(s, note.start_tick + note.length_ticks);
+            if note.start_tick < end {
                 s.add_note(MelodyNote {
-                    length_ticks: note.length_ticks.min(s.len_ticks() - note.start_tick),
+                    length_ticks: note.length_ticks.min(end - note.start_tick),
                     ..note
                 });
             }
@@ -151,7 +164,9 @@ impl NumeralsEditor {
         let sec = song.active();
         let key = sec.key;
         let len = sec.len_ticks();
-        let height = ROWS as f32 * ROW_H;
+        let view = len + super::staff::spare_bar(sec);
+        let rows = self.melody_rows;
+        let height = rows as f32 * ROW_H;
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(width.max(ui.available_width()), height + 6.0),
             Sense::click_and_drag(),
@@ -161,30 +176,38 @@ impl NumeralsEditor {
         let painter = ui.painter_at(rect);
         let origin = Pos2::new(rect.min.x + LABEL_W + 6.0, rect.min.y + 2.0);
         let x_of = |t: u32| origin.x + t as f32 * px;
-        let grid = Rect::from_min_max(origin, Pos2::new(x_of(len), origin.y + height));
+        let grid = Rect::from_min_max(origin, Pos2::new(x_of(view), origin.y + height));
 
         // Scroll with the wheel while hovered.
         if resp.hovered() {
             let dy = ui.input(|i| i.smooth_scroll_delta.y);
             if dy != 0.0 {
-                self.melody_top += dy / ROW_H;
+                self.melody_top += dy / ROW_H * self.prefs.melody_scroll;
                 ui.ctx().input_mut(|i| i.smooth_scroll_delta.y = 0.0);
             }
         }
         self.melody_top = self
             .melody_top
-            .clamp((MIN_STEP + ROWS - 1) as f32, MAX_STEP as f32);
+            .clamp((MIN_STEP + rows - 1) as f32, MAX_STEP as f32);
         let top = self.melody_top;
         let y_of = |step: i16| origin.y + (top - step as f32) * ROW_H;
         let step_at = |y: f32| -> i16 {
             ((top - (y - origin.y) / ROW_H).ceil() as i16).clamp(MIN_STEP, MAX_STEP)
         };
         let first = top.floor() as i16 + 1;
-        let last = (top - ROWS as f32).floor() as i16;
+        let last = (top - rows as f32).floor() as i16;
 
-        painter.rect_filled(grid, CornerRadius::same(8), SURFACE);
+        painter.rect_filled(grid, CornerRadius::same(8), surface());
+        if view > len {
+            // The spare bar: dimmer, until something is put in it.
+            let ghost = Rect::from_min_max(Pos2::new(x_of(len), grid.min.y), grid.max);
+            painter.rect_filled(ghost, CornerRadius::same(8), with_alpha(bg(), 150));
+        }
 
-        // Rows: a faint stripe per degree, a heavier line under each tonic.
+        // Rows: a line under each tonic and a slight lift on the octave from middle C up.
+        let shift = self.params.melody_octave.value() as i8;
+        let middle =
+            |step: i16| (60..72).contains(&(melody_pitch(&key, step, 0) + 12 * shift as i16));
         let pcs: Vec<u8> = (0..7).map(|d| key.degree_pc(d + 1)).collect();
         for step in (last..=first).rev() {
             let y = y_of(step);
@@ -194,23 +217,60 @@ impl NumeralsEditor {
                 continue;
             }
             let d = degree_of_step(step);
-            if step.rem_euclid(2) == 0 {
-                painter.rect_filled(r, CornerRadius::ZERO, with_alpha(SURFACE_2, 200));
+            if middle(step) {
+                painter.rect_filled(r, CornerRadius::ZERO, Color32::from_white_alpha(5));
             }
             if d == 1 {
                 painter.line_segment(
                     [Pos2::new(r.min.x, y + ROW_H), Pos2::new(r.max.x, y + ROW_H)],
-                    Stroke::new(1.0, BORDER),
+                    Stroke::new(1.0, border()),
                 );
             }
         }
 
-        // Shade the rows that are tones of the chord under each stretch of time.
+        // A hovered chord: a chord block on the staff (its own stretch of time lights up), or
+        // else a palette chord. Its tones are marked across the grid in the hover colour.
+        let hover = &self.keys_hover;
+        let hovered: Option<HoveredChord> = match (hover.main, hover.palette) {
+            (Some(super::keyboard::MainHover::Chord(c)), _) => Some((
+                chord_pcs(&key, &Content::Chord(c)),
+                super::theme::hover_main(),
+                hover.main_span,
+            )),
+            (_, Some(c)) => Some((
+                chord_pcs(&key, &Content::Chord(c)),
+                super::theme::hover_palette(),
+                None,
+            )),
+            _ => None,
+        }
+        .filter(|h| h.0 != 0);
+        if let Some((mask, color, _)) = hovered {
+            for step in last..=first {
+                let pc = pcs[(degree_of_step(step) - 1) as usize];
+                if mask >> pc & 1 == 1 {
+                    let y = y_of(step);
+                    let r = Rect::from_min_max(
+                        Pos2::new(grid.min.x, y),
+                        Pos2::new(grid.max.x, y + ROW_H),
+                    )
+                    .intersect(grid);
+                    if r.height() > 0.0 {
+                        painter.rect_filled(r, CornerRadius::ZERO, with_alpha(color, shade(14)));
+                    }
+                }
+            }
+        }
+
+        // Shade the rows that are tones of the chord under each stretch of time; the hovered
+        // chord block's stretch is brighter.
         for e in &sec.chords {
             let mask = chord_pcs(&key, &e.content);
             if mask == 0 {
                 continue;
             }
+            let lit = hovered.is_some_and(|h| h.2 == Some((e.start_tick, e.end_tick())));
+            let alpha = if lit { 72 } else { 26 };
             for step in last..=first {
                 let pc = pcs[(degree_of_step(step) - 1) as usize];
                 if mask >> pc & 1 == 1 {
@@ -221,11 +281,11 @@ impl NumeralsEditor {
                     )
                     .intersect(grid);
                     if r.height() > 0.0 {
-                        let c = degree_color(degree_of_step(step));
+                        let c = melody_color(degree_of_step(step));
                         painter.rect_filled(
                             r,
                             CornerRadius::ZERO,
-                            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 26),
+                            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), shade(alpha)),
                         );
                     }
                 }
@@ -234,18 +294,18 @@ impl NumeralsEditor {
 
         // Bar and beat lines.
         let tpb = sec.ticks_per_bar();
-        for bar in 0..=sec.bars {
+        for bar in 0..=(view / tpb) {
             let x = x_of(bar * tpb);
             painter.line_segment(
                 [Pos2::new(x, grid.min.y), Pos2::new(x, grid.max.y)],
-                Stroke::new(1.0, BORDER),
+                Stroke::new(1.0, border()),
             );
-            if bar < sec.bars {
+            if bar < view / tpb {
                 for beat in 1..sec.beats_per_bar as u32 {
                     let bx = x_of(bar * tpb + beat * TICKS_PER_QUARTER);
                     painter.line_segment(
                         [Pos2::new(bx, grid.min.y), Pos2::new(bx, grid.max.y)],
-                        Stroke::new(1.0, SURFACE_2),
+                        Stroke::new(1.0, surface_2()),
                     );
                 }
             }
@@ -259,23 +319,32 @@ impl NumeralsEditor {
                 Pos2::new(x_of(n.end_tick().min(len)) - 0.5, y + ROW_H - 1.0),
             )
         };
+        // Notes that are tones of the hovered chord (within the hovered block, if it is one).
+        let fits_hover = |n: &MelodyNote| {
+            hovered.is_some_and(|(mask, _, span)| {
+                let pc = melody_pitch(&key, n.step, n.alter).rem_euclid(12);
+                mask >> pc & 1 == 1
+                    && span.is_none_or(|(a, b)| n.start_tick < b && n.end_tick() > a)
+            })
+        };
         let draw_note = |n: &MelodyNote, alpha: u8, selected: bool| {
             let r = note_rect(n);
             if r.max.y < grid.min.y || r.min.y > grid.max.y {
                 return;
             }
             let d = degree_of_step(n.step);
-            let c = degree_color(d);
+            let c = melody_color(d);
             painter.rect_filled(
                 r,
                 CornerRadius::same(3),
                 Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha),
             );
-            if r.width() > 14.0 {
+            // Only a chromatic note is marked (♯ or ♭); the row says the rest.
+            if n.alter != 0 && r.width() > 10.0 {
                 painter.text(
                     Pos2::new(r.min.x + 3.0, r.center().y),
                     Align2::LEFT_CENTER,
-                    format!("{}{d}", accidental_str(n.alter)),
+                    accidental_str(n.alter),
                     FontId::proportional(10.0),
                     degree_text(d),
                 );
@@ -285,6 +354,15 @@ impl NumeralsEditor {
                     r,
                     CornerRadius::same(3),
                     Stroke::new(1.5, Color32::WHITE),
+                    StrokeKind::Outside,
+                );
+            } else if let Some((_, color, _)) = hovered
+                && fits_hover(n)
+            {
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same(3),
+                    Stroke::new(1.5, color),
                     StrokeKind::Outside,
                 );
             }
@@ -322,7 +400,7 @@ impl NumeralsEditor {
                 ne: 0,
                 se: 0,
             },
-            BG,
+            bg(),
         );
         for step in last..=first {
             let y = y_of(step) + ROW_H / 2.0;
@@ -330,12 +408,30 @@ impl NumeralsEditor {
                 continue;
             }
             let d = degree_of_step(step);
+            // The note name in a fixed-width column; the C row also gives its octave.
+            let (letter, acc, octave) = step_spelling(&key, step, shift, self.prefs.middle_c);
+            let mut name = format!("{}{}", LETTERS[letter as usize], accidental_str(acc));
+            if letter == 0 {
+                name.push_str(&octave.to_string());
+            }
+            let lift = if middle(step) {
+                text_muted()
+            } else {
+                text_faint()
+            };
             painter.text(
-                Pos2::new(label_x + LABEL_W / 2.0, y),
+                Pos2::new(label_x + 5.0, y),
+                Align2::LEFT_CENTER,
+                name,
+                FontId::proportional(if letter == 0 { 10.5 } else { 10.0 }),
+                if letter == 0 { text_muted() } else { lift },
+            );
+            painter.text(
+                Pos2::new(label_x + NAME_W + (LABEL_W - NAME_W) / 2.0, y),
                 Align2::CENTER_CENTER,
                 d.to_string(),
                 FontId::proportional(12.0),
-                degree_color(d),
+                melody_color(d),
             );
         }
 
@@ -343,7 +439,7 @@ impl NumeralsEditor {
         let cx = x_of(self.melody_cursor.min(len));
         painter.line_segment(
             [Pos2::new(cx, grid.min.y), Pos2::new(cx, grid.max.y)],
-            Stroke::new(1.5, CURSOR),
+            Stroke::new(1.5, cursor()),
         );
         if let Some(beat) = self.shared.status.section_beat()
             && self
@@ -355,7 +451,7 @@ impl NumeralsEditor {
             let x = origin.x + beat as f32 * TICKS_PER_QUARTER as f32 * px;
             painter.line_segment(
                 [Pos2::new(x, grid.min.y), Pos2::new(x, grid.max.y)],
-                Stroke::new(2.0, PLAYHEAD),
+                Stroke::new(2.0, playhead()),
             );
         }
 
@@ -366,7 +462,7 @@ impl NumeralsEditor {
             painter.rect_stroke(
                 grid,
                 CornerRadius::same(8),
-                Stroke::new(1.5, PURPLE[3]),
+                Stroke::new(1.5, purple(3)),
                 StrokeKind::Outside,
             );
         } else if sec.melody.is_empty() && self.record.take.is_empty() {
@@ -375,8 +471,43 @@ impl NumeralsEditor {
                 Align2::CENTER_CENTER,
                 "Melody: click to add notes, or play your MIDI keyboard with Record on",
                 FontId::proportional(13.0),
-                TEXT_FAINT,
+                text_faint(),
             );
+        }
+
+        // The note names are keys: press one to hear its note for as long as it is held.
+        let key_row = ui.scope_id().with("melody_key_down");
+        let held: Option<i16> = ui.data(|d| d.get_temp(key_row));
+        let primary_now = ui.input(|i| i.pointer.primary_down());
+        if let Some(step) = held {
+            let y = y_of(step);
+            painter.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(labels.min.x, y),
+                    Pos2::new(labels.max.x, y + ROW_H),
+                )
+                .intersect(labels),
+                CornerRadius::ZERO,
+                with_alpha(melody_color(degree_of_step(step)), 90),
+            );
+            if !primary_now {
+                self.stop_audition();
+                ui.data_mut(|d| d.remove::<i16>(key_row));
+            }
+        }
+        if resp.is_pointer_button_down_on()
+            && ui.input(|i| i.pointer.primary_pressed())
+            && let Some(p) = resp.interact_pointer_pos()
+            && labels.contains(p)
+        {
+            let step = step_at(p.y);
+            ui.data_mut(|d| d.insert_temp(key_row, step));
+            self.shared.audition(AuditionMsg::Start {
+                what: Audition::Note(melody_pitch(&key, step, 0)),
+                beats: None,
+            });
+            self.last_step = step;
+            resp.request_focus();
         }
 
         // Mouse.
@@ -389,6 +520,15 @@ impl NumeralsEditor {
             })
         };
         if let Some(p) = resp.hover_pos()
+            && grid.y_range().contains(p.y)
+        {
+            let (step, alter) = hit(p)
+                .filter(|_| p.x > labels.max.x)
+                .map(|(n, _)| (n.step, n.alter))
+                .unwrap_or((step_at(p.y), 0));
+            super::keyboard::hover_main(ui.ctx(), super::keyboard::MainHover::Step(step, alter));
+        }
+        if let Some(p) = resp.hover_pos()
             && p.x > labels.max.x
             && let Some((_, edge)) = hit(p)
         {
@@ -398,7 +538,50 @@ impl NumeralsEditor {
                 egui::CursorIcon::Grab
             });
         }
-        if resp.secondary_clicked()
+        let secondary_down = ui.input(|i| i.pointer.secondary_down());
+        let erasing = self.prefs.erase_drag
+            && secondary_down
+            && !ui.input(|i| i.pointer.primary_down())
+            && self.melody_drag.is_none()
+            && (resp.is_pointer_button_down_on() || self.melody_erase.is_some());
+        if erasing {
+            // Right button held: delete every note the pointer passes over, including the ones
+            // it skipped between frames.
+            if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
+                let from = self.melody_erase.unwrap_or(p);
+                let steps = ((p - from).length() / 3.0).ceil().max(1.0) as usize;
+                let mut gone: Vec<MelodyNote> = Vec::new();
+                for i in 0..=steps {
+                    let q = from + (p - from) * (i as f32 / steps as f32);
+                    if q.x > labels.max.x
+                        && let Some((n, _)) = hit(q)
+                        && !gone.contains(&n)
+                    {
+                        gone.push(n);
+                    }
+                }
+                if !gone.is_empty() {
+                    resp.request_focus();
+                    // One undo step for the whole stroke.
+                    if !self.erase_recorded {
+                        self.history.record(song.clone(), self.cursor);
+                        self.erase_recorded = true;
+                    }
+                    self.melody_sel = None;
+                    self.shared.store.edit(|song| {
+                        song.active_mut()
+                            .melody
+                            .retain(|m| !gone.iter().any(|g| g == m));
+                    });
+                }
+                self.melody_erase = Some(p);
+            }
+        } else if !secondary_down {
+            self.melody_erase = None;
+            self.erase_recorded = false;
+        }
+        if !self.prefs.erase_drag
+            && resp.secondary_clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
             resp.request_focus();
@@ -425,9 +608,12 @@ impl NumeralsEditor {
                 Some((n, edge)) => {
                     self.melody_sel = Some(n);
                     self.last_step = n.step;
+                    // As in a piano roll, the next note drawn takes the length of the one
+                    // picked last.
+                    self.melody_duration = n.length_ticks;
                     self.audition_note(&key, n.step, n.alter);
                     // One undo step for the whole drag.
-                    self.history.record(song.clone());
+                    self.history.record(song.clone(), self.cursor);
                     self.melody_drag = Some(MelodyDrag {
                         orig: n,
                         now: n,
@@ -438,7 +624,14 @@ impl NumeralsEditor {
                     None
                 }
                 None => {
-                    let t = (tick_at(p).max(0) as u32 / SNAP * SNAP).min(len.saturating_sub(SNAP));
+                    // A new note starts on a slot of its own size (a quarter on a quarter
+                    // beat); Alt places it on the finest grid.
+                    let unit = if ui.input(|i| i.modifiers.alt) {
+                        SNAP
+                    } else {
+                        slot_for(self.melody_duration)
+                    };
+                    let t = (tick_at(p).max(0) as u32 / unit * unit).min(view.saturating_sub(SNAP));
                     Some(MelodyNote {
                         start_tick: t,
                         length_ticks: self.melody_duration,
@@ -497,6 +690,9 @@ impl NumeralsEditor {
                         self.audition_note(&key, n.step, n.alter);
                     }
                     drag.now = n;
+                    if drag.resize {
+                        self.melody_duration = n.length_ticks;
+                    }
                     self.melody_sel = Some(n);
                     self.last_step = n.step;
                     self.melody_cursor = n.end_tick();
@@ -514,6 +710,16 @@ impl NumeralsEditor {
             resp.request_focus();
         }
     }
+}
+
+/// The grid a new note of `length` ticks lands on: the largest plain note value (whole down to
+/// a sixteenth) that fits in it, so a quarter starts on a quarter slot, a dotted quarter too.
+fn slot_for(length: u32) -> u32 {
+    let mut unit = edit::WHOLE;
+    while unit > length && unit > SNAP {
+        unit /= 2;
+    }
+    unit
 }
 
 /// Convert a recorded MIDI key to a melody step in `key`, undoing the melody octave parameter.

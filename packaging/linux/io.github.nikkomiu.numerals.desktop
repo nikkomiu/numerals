@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Numerals
+GenericName=Chord Progression Writer
+Comment=Write songs in Roman numerals: chords, bass and melody in any key
+Exec=numerals %F
+Icon=io.github.nikkomiu.numerals
+Terminal=false
+Categories=AudioVideo;Audio;Music;Midi;
+Keywords=chords;progression;harmony;songwriting;MIDI;roman numerals;
+StartupNotify=true

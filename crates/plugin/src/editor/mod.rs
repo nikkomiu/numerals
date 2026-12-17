@@ -1,23 +1,32 @@
 //! The editor window. Keyboard-first: a chord is entered by pressing a number, and everything
 //! else is a modifier on that chord. The editor owns edits; playback never depends on it.
 
+mod blur;
 mod chrome;
+mod controllers;
 mod defer;
+mod device;
 mod files;
 mod hooktheory;
 mod icons;
+mod inspector;
+mod keyboard;
 mod keypicker;
 mod keys;
-mod launchkey;
 mod melody;
 mod menus;
 mod pads;
 mod panels;
+mod print;
 mod record;
+mod sections;
 mod settings;
+mod shortcuts_ui;
+mod sounds;
 mod staff;
 mod sysmenu;
 pub mod theme;
+mod themes;
 mod widgets;
 
 use crate::NumeralsParams;
@@ -96,15 +105,25 @@ pub struct NumeralsEditor {
     standalone: bool,
     /// The song file last opened or saved here.
     file_path: Option<PathBuf>,
+    /// The song as last saved to, or opened from, `file_path` (standalone app). The song has
+    /// unsaved changes when it differs.
+    saved_song: Option<Song>,
+    /// Closing with unsaved changes: the Save / Don't save / Cancel prompt is up.
+    close_prompt: bool,
+    /// Close once the Save dialog that the prompt opened has saved the song.
+    close_after_save: bool,
     text_dialog: files::TextDialog,
     settings: Option<settings::SettingsDialog>,
     /// Song version and prefs last autosaved by the standalone app.
     autosaved: (u64, Option<UiPrefs>),
     /// Until then, egui's own repaint requests (menus opening, fades) go to the host window.
     settle_until: Instant,
-    /// A Launchkey's pads, the chords on them, and the pad held down.
-    launchkey: launchkey::Launchkey,
-    pad_chords: [Option<Chord>; launchkey::PADS],
+    /// The linked MIDI controller, the profiles it can use, the chords on its pads, and the
+    /// pad held down.
+    device: device::Device,
+    profiles: Vec<crate::midi_profile::Profile>,
+    midi_ui: controllers::MidiUi,
+    pad_chords: [Option<Chord>; pads::PADS],
     pad_held: Option<usize>,
     /// The standalone app's window frame, and what the app bar asked of it this frame.
     chrome: chrome::Chrome,
@@ -124,26 +143,68 @@ pub struct NumeralsEditor {
     renaming: Option<(numerals_model::SectionId, String)>,
     /// Focus the rename field on its next frame.
     rename_focus: bool,
+    /// A section pill being dragged to a new place.
+    section_drag: Option<usize>,
+    /// The user's own progressions (see [`crate::library`]).
+    library: Vec<numerals_model::CustomProgression>,
+    /// The new-progression form, while open.
+    prog_form: Option<panels::ProgressionForm>,
+    /// The open sections dropdown.
+    section_menu: Option<sections::SectionMenu>,
     message: Option<(String, Instant)>,
     staff_id: Option<egui::Id>,
     staff_focused: bool,
     drag: Option<Drag>,
     mouse_audition: bool,
     hovered_palette: Option<String>,
-
+    /// What the pointer was over last frame, for the keys panel.
+    keys_hover: keyboard::Hovered,
+    guitar: keyboard::GuitarState,
+    sounds: sounds::SoundsUi,
+    print: print::PrintDialog,
+    themes_ui: themes::ThemesUi,
+    /// The theme the egui style was last built from.
+    applied_theme: Option<theme::Theme>,
+    /// The inspector's open tab, and whether a Song field has been typed in since it was entered.
+    inspector_tab: inspector::Tab,
+    info_editing: bool,
+    /// The blurred backdrop behind dialogs (a second set of GL objects, sized to the window).
+    dialog_blur: blur::Blur,
+    /// For popups that are frosted glass, such as the key picker.
+    popup_blur: blur::Blur,
+    /// How much of the main area's right side the inspector covers, in points.
     // Melody grid.
     melody_id: Option<egui::Id>,
     melody_focused: bool,
     melody_cursor: u32,
+    /// Whether the Outputs toggle was on as of last frame, to tell when it is clicked.
+    /// The chord and melody cursors as last seen, to keep the two in step.
+    cursor_seen: (u32, u32),
+    /// The panels shown last frame, to keep drawing while one slides.
+    panels_seen: [bool; 4],
+    /// The cursor, selection and melody cursor the view last scrolled to.
+    follow_seen: (u32, Option<(u32, u32)>, u32),
     melody_sel: Option<MelodyNote>,
     melody_duration: u32,
     /// Step shown in the top row (fractional while scrolling).
     melody_top: f32,
+    /// Rows the melody grid shows, set from the height of the main area.
+    pub(super) melody_rows: i16,
+    /// Height of the main area, as of this frame.
+    pub(super) main_h: f32,
     /// Step of the last note entered, so typed degrees land in the nearest octave.
     last_step: i16,
     melody_drag: Option<melody::MelodyDrag>,
     /// The current mouse press on the melody grid was already handled.
     melody_press: bool,
+    /// What each key does now, and the preset and edits it was built from.
+    keymap: crate::shortcuts::Keymap,
+    keymap_src: crate::shortcuts::ShortcutPrefs,
+    shortcut_ui: shortcuts_ui::ShortcutUi,
+    /// Where the pointer was last while a right-button drag erases melody notes.
+    melody_erase: Option<egui::Pos2>,
+    /// Whether this erase stroke is already one step in the undo history.
+    erase_recorded: bool,
 
     // MIDI input.
     record: record::Record,
@@ -172,12 +233,17 @@ impl NumeralsEditor {
             prefs_seen: u64::MAX,
             standalone: false,
             file_path: None,
+            saved_song: None,
+            close_prompt: false,
+            close_after_save: false,
             text_dialog: Default::default(),
             settings: None,
             autosaved: (u64::MAX, None),
             settle_until: Instant::now(),
-            launchkey: Default::default(),
-            pad_chords: [None; launchkey::PADS],
+            device: Default::default(),
+            profiles: crate::midi_profile::load_all(&crate::midi_profile::user_dir()),
+            midi_ui: Default::default(),
+            pad_chords: [None; pads::PADS],
             pad_held: None,
             chrome: Default::default(),
             win_cmds: Vec::new(),
@@ -191,21 +257,45 @@ impl NumeralsEditor {
             find_focus: false,
             renaming: None,
             rename_focus: false,
+            section_drag: None,
+            library: Vec::new(),
+            prog_form: None,
+            section_menu: None,
             message: None,
             staff_id: None,
             staff_focused: false,
             drag: None,
             mouse_audition: false,
             hovered_palette: None,
+            keys_hover: keyboard::Hovered::default(),
+            guitar: keyboard::GuitarState::default(),
+            sounds: sounds::SoundsUi::default(),
+            print: print::PrintDialog::default(),
+            themes_ui: themes::ThemesUi::default(),
+            applied_theme: None,
+            dialog_blur: blur::Blur::default(),
+            popup_blur: blur::Blur::default(),
+            inspector_tab: Default::default(),
+            info_editing: false,
             melody_id: None,
             melody_focused: false,
             melody_cursor: 0,
+            cursor_seen: (0, 0),
+            panels_seen: [false; 4],
+            follow_seen: (0, None, 0),
             melody_sel: None,
             melody_duration: edit::QUARTER,
             melody_top: 10.0,
+            melody_rows: melody::MIN_ROWS,
+            main_h: 0.0,
             last_step: 4,
             melody_drag: None,
             melody_press: false,
+            keymap: Default::default(),
+            keymap_src: Default::default(),
+            shortcut_ui: Default::default(),
+            melody_erase: None,
+            erase_recorded: false,
             record: record::Record::new(),
             held_bits: 0,
             held_readout: None,
@@ -218,25 +308,33 @@ impl NumeralsEditor {
         let before = self.shared.store.song();
         let r = self.shared.store.edit(f);
         if self.shared.store.song() != before {
-            self.history.record(before);
+            self.history.record(before, self.cursor);
         }
         r
     }
 
     fn undo(&mut self) {
         let mut song = self.shared.store.song();
-        if self.history.undo(&mut song) {
+        if let Some(at) = self.history.undo(&mut song, self.cursor) {
             self.shared.store.replace(song);
-            self.clamp_cursor();
+            self.move_playhead(at);
         }
     }
 
     fn redo(&mut self) {
         let mut song = self.shared.store.song();
-        if self.history.redo(&mut song) {
+        if let Some(at) = self.history.redo(&mut song, self.cursor) {
             self.shared.store.replace(song);
-            self.clamp_cursor();
+            self.move_playhead(at);
         }
+    }
+
+    /// Put the playhead where an undo or redo says it was, and drop any selection.
+    fn move_playhead(&mut self, at: u32) {
+        self.cursor = at;
+        self.anchor = at;
+        self.selection = None;
+        self.clamp_cursor();
     }
 
     fn clamp_cursor(&mut self) {
@@ -343,8 +441,10 @@ impl NumeralsEditor {
         self.standalone
     }
 
+    /// Call after saving, opening or starting a song: it is the one on disk (or a new one).
     fn set_file_path(&mut self, path: Option<PathBuf>) {
         self.file_path = path;
+        self.saved_song = Some(self.shared.store.song());
         if self.standalone {
             let _ = crate::app::save_prefs(&self.prefs, self.file_path.as_deref());
         }
@@ -410,7 +510,61 @@ impl NumeralsEditor {
         }
     }
 
+    fn panel_flags(&self) -> [bool; 4] {
+        let p = &self.prefs;
+        [p.keys, p.melody, p.palette, p.inspector]
+    }
+
+    /// The chord staff and the melody grid share one cursor: whichever moved last moves the other.
+    fn sync_cursors(&mut self) {
+        if self.cursor != self.cursor_seen.0 {
+            self.melody_cursor = self.cursor;
+        } else if self.melody_cursor != self.cursor_seen.1 {
+            self.cursor = self.melody_cursor;
+        }
+        self.cursor_seen = (self.cursor, self.melody_cursor);
+    }
+
+    /// Space plays and stops from anywhere but a text field. It is taken before the widgets
+    /// see it, so a focused button is not pressed by it too.
+    fn play_key(&mut self, ui: &mut egui::Ui, song: &Song) {
+        if song.linked || self.renaming.is_some() || ui.ctx().text_edit_focused() {
+            return;
+        }
+        let pressed = ui.input_mut(|i| {
+            let hit = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Space,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            });
+            i.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Space,
+                        ..
+                    }
+                ) && !matches!(e, egui::Event::Text(t) if t == " ")
+            });
+            hit
+        });
+        if pressed {
+            let now = self.shared.preview_playing.load(Ordering::Relaxed);
+            self.shared.preview_playing.store(!now, Ordering::Relaxed);
+        }
+    }
+
     fn sync_prefs(&mut self, after_frame: bool) {
+        if self.prefs.shortcuts != self.keymap_src {
+            self.keymap_src = self.prefs.shortcuts.clone();
+            self.keymap = crate::shortcuts::Keymap::build(&self.keymap_src);
+        }
         let store = &self.shared.prefs;
         if !after_frame {
             if store.version() != self.prefs_seen {
@@ -437,6 +591,12 @@ impl NumeralsEditor {
     /// The standalone app saves the song and layout when they change.
     fn autosave(&mut self, song: &Song) {
         if !self.standalone {
+            // The plugin keeps its preferences in the project, and in the settings file for
+            // the next new instance.
+            if self.autosaved.1.as_ref() != Some(&self.prefs) {
+                crate::app::queue_plugin_prefs(&self.prefs);
+                self.autosaved.1 = Some(self.prefs.clone());
+            }
             return;
         }
         let v = self.shared.store.version();
@@ -473,7 +633,12 @@ impl NiceEguiApp for NumeralsEditor {
         _frame: &mut Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
         egui_ctx.set_fonts(crate::fonts::definitions());
+        // A new window has a new GL context.
+        self.dialog_blur = blur::Blur::default();
+        self.popup_blur = blur::Blur::default();
+        theme::set_theme(&self.prefs.theme);
         theme::apply(&egui_ctx);
+        self.applied_theme = Some(self.prefs.theme.clone());
         egui_ctx.add_plugin(ScrollInput {
             invert: self.scroll_invert.clone(),
         });
@@ -483,7 +648,16 @@ impl NiceEguiApp for NumeralsEditor {
         if self.standalone && self.file_path.is_none() {
             self.file_path = crate::app::launch().and_then(|l| l.settings.last_file.clone());
         }
+        if self.standalone {
+            // The restored session has unsaved changes if it differs from the file it came from.
+            self.saved_song = self
+                .file_path
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| numerals_model::from_json(&t).ok());
+        }
         self.gui = Some(nice_gui_ctx);
+        self.library = crate::library::load();
         self.staff_focused = false;
         self.melody_focused = false;
         // Drop input that queued while the window was closed, then start listening.
@@ -496,7 +670,7 @@ impl NiceEguiApp for NumeralsEditor {
 
     fn editor_closed(&mut self) {
         self.gui = None;
-        self.launchkey.close();
+        self.device.close();
         if self.standalone {
             let _ = crate::app::save_session(&self.shared.store.song());
             let _ = crate::app::save_prefs(&self.prefs, self.file_path.as_deref());
@@ -544,9 +718,11 @@ impl NiceEguiApp for NumeralsEditor {
             }
             self.menu_shortcuts(&ctx, &song);
         }
+        self.play_key(ui, &song);
         self.handle_keys(ui, &song);
         self.pads(&song);
         self.poll_input(&song);
+        self.sync_cursors();
         let song = self.shared.store.song();
 
         // While linked, Space goes to the host so its own play/stop works.
@@ -556,11 +732,26 @@ impl NiceEguiApp for NumeralsEditor {
             KeyCapture::CaptureAll
         });
 
-        self.ht.poll(&mut self.message);
+        // Hover is reported while drawing and shown on the next frame: draw that frame now.
+        let hovered = keyboard::take_hovered(ui.ctx());
+        if hovered != self.keys_hover {
+            ui.ctx().request_repaint();
+        }
+        self.keys_hover = hovered;
+        self.ht.start(self.prefs.hooktheory_saved);
+        self.ht
+            .poll(&mut self.message, &mut self.prefs.hooktheory_saved);
         self.sync_prefs(false);
+        self.sync_sounds(ui.ctx());
+        // The palette is per thread, and a host may move the editor to another one.
+        theme::set_theme(&self.prefs.theme);
+        if self.applied_theme.as_ref() != Some(&self.prefs.theme) {
+            theme::apply(ui.ctx());
+            self.applied_theme = Some(self.prefs.theme.clone());
+        }
         let ctx = ui.ctx().clone();
 
-        let mut bar = egui::Panel::top("app_bar").frame(bar_frame(theme::BG, 8));
+        let mut bar = egui::Panel::top("app_bar").frame(bar_frame(theme::bg(), 8));
         if self.standalone
             && let Some(h) = chrome::BAR_HEIGHT
         {
@@ -569,51 +760,91 @@ impl NiceEguiApp for NumeralsEditor {
         let bar = bar.show(ui, |ui| self.app_bar(ui, &song));
         self.bar_height = bar.response.rect.height();
         egui::Panel::top("section_bar")
-            .frame(bar_frame(theme::SURFACE, 6))
+            .frame(bar_frame(theme::surface(), 6))
             .show(ui, |ui| self.section_bar(ui, &song));
         egui::Panel::bottom("status")
-            .exact_size(26.0)
-            .frame(bar_frame(theme::BG, 0))
+            .exact_size(32.0)
+            .frame(bar_frame(theme::bg(), 0))
             .show(ui, |ui| self.status_line(ui, &song));
-        if self.prefs.outputs {
-            egui::Panel::bottom("outputs")
-                .frame(panel_frame())
-                .show(ui, |ui| self.outputs_panel(ui, &song));
+        // The hideable panels slide in and out, and their resize lines are a quiet purple.
+        let base_style = ui.style().clone();
+        let mut split = (*base_style).clone();
+        theme::splitter_style(&mut split);
+        ui.set_style(split);
+        let anim = ctx.global_style().animation_time;
+        ctx.global_style_mut(|s| s.animation_time = theme::anim(PANEL_SLIDE));
+        let st = || base_style.clone();
+        // The slide time is for the panels themselves; what they show (tooltips, menus) fades
+        // at the usual speed. Set it back for each panel's contents, and again for the next panel.
+        let inside = |ui: &mut egui::Ui| {
+            ui.set_style(st());
+            ui.ctx().global_style_mut(|s| s.animation_time = anim);
+        };
+        let slide = |ctx: &egui::Context| {
+            ctx.global_style_mut(|s| s.animation_time = theme::anim(PANEL_SLIDE))
+        };
+        let mut keys = self.prefs.keys;
+        egui::Panel::bottom("keys")
+            .exact_size(keyboard::PANEL_H)
+            .frame(panel_frame().inner_margin(0))
+            .show_collapsible(ui, &mut keys, |ui| {
+                inside(ui);
+                self.keys_panel(ui, &song)
+            });
+        slide(&ctx);
+        let mut palette = self.prefs.palette;
+        egui::Panel::bottom("palette")
+            .resizable(true)
+            .drag_to_open(false)
+            .default_size(210.0)
+            .min_size(120.0)
+            .frame(egui::Frame::new().fill(theme::surface()))
+            .show_collapsible(ui, &mut palette, |ui| {
+                inside(ui);
+                self.palette(ui, &song)
+            });
+        slide(&ctx);
+        ctx.global_style_mut(|s| s.animation_time = anim);
+        ui.set_style(base_style);
+        // Dragging a resize edge past its minimum closes the panel.
+        if !palette {
+            self.prefs.palette = false;
         }
-        if self.prefs.palette {
-            egui::Panel::bottom("palette")
-                .resizable(true)
-                .default_size(210.0)
-                .min_size(120.0)
-                .frame(panel_frame())
-                .show(ui, |ui| self.palette(ui, &song));
-        }
-        if self.prefs.inspector {
-            egui::Panel::right("inspector")
-                .resizable(true)
-                .default_size(290.0)
-                .min_size(240.0)
-                .frame(panel_frame())
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("inspector_scroll")
-                        .show(ui, |ui| self.properties(ui, &song));
-                });
+        // The inspector floats over the main area's right side, on a blurred backdrop of it.
+        let main = ui.available_rect_before_wrap();
+        let shown = ctx.animate_bool_with_time(
+            egui::Id::unique("inspector_slide"),
+            self.prefs.inspector,
+            theme::anim(PANEL_SLIDE),
+        );
+        let max_w = (main.width() * 0.7).max(240.0);
+        self.prefs.inspector_width = self.prefs.inspector_width.clamp(240.0, max_w);
+        if shown > 0.0 {
+            self.inspector_panel(ui, shown, &song);
         }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(theme::BG)
+                    .fill(theme::bg())
                     .inner_margin(egui::Margin::symmetric(12, 10)),
             )
             .show(ui, |ui| {
+                self.main_h = ui.available_height();
                 egui::ScrollArea::vertical()
                     .id_salt("main_scroll")
                     .show(ui, |ui| self.staff(ui, &song));
             });
 
+        self.sync_cursors();
+        self.dialog_backdrop(&ctx);
+        if self.standalone {
+            self.guard_close(&ctx, &song);
+        }
         self.text_dialog_ui(&ctx, &song);
         self.settings_ui(&ctx);
+        self.ht_sign_in_ui(&ctx);
+        self.print_ui(&ctx, &song);
+        self.keep_keys_while_dialog(&ctx);
         if self.standalone {
             self.window_edges(ui);
             let cmds = std::mem::take(&mut self.win_cmds);
@@ -637,8 +868,10 @@ impl NiceEguiApp for NumeralsEditor {
         // import), draw again so the edit shows now rather than on the next mouse move.
         // A menu or window opened by input needs more frames to appear and fade in. Those requests
         // are lost on macOS too, so pass them on for a moment after each input event.
-        if ui.input(|i| !i.events.is_empty()) {
-            self.settle_until = Instant::now() + std::time::Duration::from_millis(500);
+        let panels = self.panel_flags();
+        if ui.input(|i| !i.events.is_empty()) || panels != self.panels_seen {
+            self.panels_seen = panels;
+            self.settle_until = Instant::now() + std::time::Duration::from_millis(2000);
         }
         let settling = Instant::now() < self.settle_until && ui.ctx().has_requested_repaint();
         if (self.shared.store.version() != version || settling)
@@ -659,6 +892,145 @@ impl NiceEguiApp for NumeralsEditor {
     }
 }
 
+impl NumeralsEditor {
+    /// A key pressed while a dialog is open with nothing focused would be passed back to the
+    /// system, which answers with its error sound (Escape closing a dialog, say). Hold focus on
+    /// an invisible widget so the window takes those keys itself.
+    fn keep_keys_while_dialog(&self, ctx: &egui::Context) {
+        if !self.dialog_open() || ctx.memory(|m| m.focused()).is_some() {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("key_sink"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(-4.0, -4.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                let id = egui::Id::unique("key_sink_widget");
+                let r = ui.interact(
+                    egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::splat(1.0)),
+                    id,
+                    egui::Sense::focusable_noninteractive(),
+                );
+                r.request_focus();
+            });
+    }
+
+    /// Whether a dialog is open: Settings, the close prompt, printing or the text import.
+    fn dialog_open(&self) -> bool {
+        self.settings.is_some()
+            || self.close_prompt
+            || self.print.open
+            || self.text_dialog.open
+            || self.ht.sign_in_open
+    }
+
+    /// While a dialog is open, the whole window behind it is blurred and dimmed, and takes no
+    /// clicks. It is the top layer of the middle order; the dialogs are in the foreground.
+    fn dialog_backdrop(&mut self, ctx: &egui::Context) {
+        let open = self.dialog_open();
+        let t = ctx.animate_bool_with_time(
+            egui::Id::unique("dialog_backdrop_fade"),
+            open,
+            theme::anim(0.15),
+        );
+        if t <= 0.0 {
+            return;
+        }
+        let screen = ctx.content_rect();
+        let id = egui::Id::unique("dialog_backdrop");
+        egui::Area::new(id)
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .constrain(false)
+            .movable(false)
+            .show(ctx, |ui| {
+                ui.set_clip_rect(screen);
+                let p = ui.painter().clone();
+                // The blur cannot fade, so it shows while open and the tint fades over it.
+                let works = open && self.dialog_blur.works();
+                if works {
+                    p.add(self.dialog_blur.shape(screen, 1.0));
+                }
+                let dim = if works { 120.0 } else { 170.0 };
+                p.rect_filled(screen, 0.0, theme::with_alpha(theme::bg(), (dim * t) as u8));
+                ui.allocate_rect(screen, egui::Sense::click_and_drag());
+            });
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
+    }
+
+    /// The inspector: a solid panel on the right of the main area, `shown` of the way in.
+    fn inspector_panel(&mut self, ui: &mut egui::Ui, shown: f32, song: &Song) {
+        let w = self.prefs.inspector_width;
+        egui::Panel::right("inspector")
+            .resizable(false)
+            .exact_size(w * shown)
+            .frame(egui::Frame::new().fill(theme::surface()))
+            .show(ui, |ui| {
+                let ctx = ui.ctx().clone();
+                let panel = ui.max_rect();
+                ui.set_clip_rect(panel);
+                // The contents keep their width as the panel slides, and are cut off by it.
+                let rect =
+                    egui::Rect::from_min_max(egui::pos2(panel.right() - w, panel.top()), panel.max);
+                let p = ui.painter().clone();
+                // The edge: drag it to resize.
+                let edge =
+                    egui::Rect::from_x_y_ranges(panel.left()..=panel.left() + 6.0, panel.y_range());
+                let r = ui.interact(edge, ui.scope_id().with("edge"), egui::Sense::drag());
+                if r.dragged() {
+                    self.prefs.inspector_width -= r.drag_delta().x;
+                }
+                let hot = r.hovered() || r.dragged();
+                if hot {
+                    ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                p.vline(
+                    panel.left() + 0.5,
+                    panel.y_range(),
+                    egui::Stroke::new(
+                        if hot { 2.0 } else { 1.0 },
+                        if hot {
+                            theme::purple(4)
+                        } else {
+                            theme::border()
+                        },
+                    ),
+                );
+                // The tabs run edge to edge along the top, in the palette's style; the content
+                // sits below them.
+                let list = inspector::tab_list(self.standalone);
+                if !list.iter().any(|(t, ..)| *t == self.inspector_tab) {
+                    self.inspector_tab = inspector::Tab::Chord;
+                }
+                let names: Vec<_> = list.iter().map(|(t, n, _)| (*t, *n)).collect();
+                let icons: Vec<_> = list.iter().map(|(.., i)| *i).collect();
+                let head = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    panels::tab_header(ui, &mut self.inspector_tab, &names, "", &icons);
+                });
+                let inner = egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + 12.0, head.response.rect.bottom() + 10.0),
+                    rect.max - egui::vec2(12.0, 12.0),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("inspector_scroll")
+                        .show(ui, |ui| {
+                            ui.set_width(inner.width());
+                            match self.inspector_tab {
+                                inspector::Tab::Chord => self.properties(ui, song),
+                                inspector::Tab::Song => self.song_details(ui, song),
+                                inspector::Tab::Outputs => self.outputs_tab(ui, song),
+                                inspector::Tab::Mixer => self.mixer_tab(ui, song),
+                            }
+                        });
+                });
+            });
+    }
+}
+
+/// How long a panel takes to slide in or out, in seconds.
+pub(super) const PANEL_SLIDE: f32 = 0.4;
+
 /// A bar with a bottom or top border line.
 /// Panel frames have no stroke of their own: a stroked rectangle would also draw along the window
 /// edge. egui's separator lines divide the panels.
@@ -670,7 +1042,7 @@ fn bar_frame(fill: egui::Color32, y: i8) -> egui::Frame {
 
 fn panel_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(theme::SURFACE)
+        .fill(theme::surface())
         .inner_margin(egui::Margin::same(12))
 }
 

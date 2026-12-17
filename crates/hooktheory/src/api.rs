@@ -94,6 +94,9 @@ pub struct Api<T: Transport> {
     transport: T,
     token: Option<String>,
     username: Option<String>,
+    /// The username and password to sign in again with when the token is rejected. Kept only
+    /// when the user asked to be remembered, and only in memory.
+    renew: Option<(String, String)>,
     recent: VecDeque<Instant>,
     sleep: fn(Duration),
 }
@@ -104,6 +107,7 @@ impl<T: Transport> Api<T> {
             transport,
             token: None,
             username: None,
+            renew: None,
             recent: VecDeque::new(),
             sleep: std::thread::sleep,
         }
@@ -126,6 +130,18 @@ impl<T: Transport> Api<T> {
     pub fn sign_out(&mut self) {
         self.token = None;
         self.username = None;
+        self.renew = None;
+    }
+
+    /// Keep the username and password (in memory) to sign in again whenever the short-lived
+    /// token is rejected, or stop keeping them.
+    pub fn keep_credentials(&mut self, creds: Option<(String, String)>) {
+        self.renew = creds;
+    }
+
+    /// Whether a rejected token will be renewed by signing in again.
+    pub fn renews(&self) -> bool {
+        self.renew.is_some()
     }
 
     fn throttle(&mut self) {
@@ -147,7 +163,8 @@ impl<T: Transport> Api<T> {
         self.recent.push_back(Instant::now());
     }
 
-    /// Sign in with a hooktheory.com username and password. The password is not kept.
+    /// Sign in with a hooktheory.com username and password. The password is not kept unless
+    /// [`Api::keep_credentials`] says so.
     pub fn sign_in(&mut self, username: &str, password: &str) -> Result<String, ApiError> {
         self.throttle();
         let body = serde_json::json!({ "username": username, "password": password }).to_string();
@@ -176,8 +193,9 @@ impl<T: Transport> Api<T> {
     }
 
     fn get_json<R: for<'de> Deserialize<'de>>(&mut self, url: &str) -> Result<R, ApiError> {
-        let token = self.token.clone().ok_or(ApiError::NotSignedIn)?;
+        let mut token = self.token.clone().ok_or(ApiError::NotSignedIn)?;
         let mut retried = false;
+        let mut renewed = false;
         loop {
             self.throttle();
             let r = self.transport.get(url, &token)?;
@@ -187,9 +205,28 @@ impl<T: Transport> Api<T> {
                         .map_err(|e| ApiError::Parse(e.to_string()));
                 }
                 401 => {
-                    // The token is short-lived. Without the password we cannot renew it.
-                    self.sign_out();
-                    return Err(ApiError::Expired);
+                    // The token is short-lived. With the credentials kept, sign in again once
+                    // and retry; without them the session is over.
+                    match self.renew.clone() {
+                        Some((user, pass)) if !renewed => {
+                            renewed = true;
+                            if let Err(e) = self.sign_in(&user, &pass) {
+                                self.token = None;
+                                self.username = None;
+                                if e == ApiError::BadCredentials {
+                                    self.renew = None;
+                                }
+                                return Err(e);
+                            }
+                            token = self.token.clone().ok_or(ApiError::NotSignedIn)?;
+                            continue;
+                        }
+                        _ => {
+                            self.token = None;
+                            self.username = None;
+                            return Err(ApiError::Expired);
+                        }
+                    }
                 }
                 429 => {
                     let wait = Duration::from_secs(r.retry_after.unwrap_or(10));
@@ -354,6 +391,33 @@ mod tests {
         f.reply(401, "{}");
         assert_eq!(a.nodes(None, Mode::Major), Err(ApiError::Expired));
         assert!(!a.is_signed_in());
+    }
+
+    #[test]
+    fn renews_a_rejected_token_with_kept_credentials() {
+        let (mut a, f) = api();
+        f.reply(200, r#"{"username":"someone","activkey":"old"}"#);
+        a.sign_in("someone", "pw").unwrap();
+        a.keep_credentials(Some(("someone".into(), "pw".into())));
+        // Rejected, signs in again, then the retry succeeds.
+        f.reply(401, "{}");
+        f.reply(200, r#"{"username":"someone","activkey":"new"}"#);
+        f.reply(200, "[]");
+        assert_eq!(a.nodes(None, Mode::Major), Ok(vec![]));
+        assert!(a.is_signed_in());
+        // Renewal is tried once per request.
+        f.reply(401, "{}");
+        f.reply(200, r#"{"username":"someone","activkey":"newer"}"#);
+        f.reply(401, "{}");
+        assert_eq!(a.nodes(None, Mode::Major), Err(ApiError::Expired));
+        // A changed password ends the session and stops renewing.
+        a.keep_credentials(Some(("someone".into(), "pw".into())));
+        f.reply(200, r#"{"username":"someone","activkey":"t"}"#);
+        a.sign_in("someone", "pw").unwrap();
+        f.reply(401, "{}");
+        f.reply(401, "{}");
+        assert_eq!(a.nodes(None, Mode::Major), Err(ApiError::BadCredentials));
+        assert!(!a.renews());
     }
 
     #[test]

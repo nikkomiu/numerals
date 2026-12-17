@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata: what software centres and AppImage tooling show for Numerals. -->
+<component type="desktop-application">
+  <id>io.github.nikkomiu.numerals</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Numerals</name>
+  <summary>Write songs in Roman numerals</summary>
+  <description>
+    <p>
+      Numerals is a chord progression writer. Place chords as Roman numerals in any key and
+      mode, add a bass line and a melody, hear them through the built-in sound or send them
+      to your instruments as MIDI. It runs as a standalone app and as a CLAP plugin.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.nikkomiu.numerals.desktop</launchable>
+  <url type="homepage">https://github.com/nikkomiu/numerals</url>
+  <url type="bugtracker">https://github.com/nikkomiu/numerals/issues</url>
+  <developer id="io.github.nikkomiu">
+    <name>Numerals contributors</name>
+  </developer>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Music</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>numerals</binary>
+  </provides>
+</component>

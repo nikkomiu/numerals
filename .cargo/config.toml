@@ -1,2 +1,6 @@
 [alias]
+# Build tasks: run `cargo xtask help` for the list.
 xtask = "run --package xtask --release --"
+plugin = "xtask plugin"
+app = "xtask app"
+installer = "xtask installer"

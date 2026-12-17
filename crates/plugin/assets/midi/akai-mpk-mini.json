@@ -1,0 +1,169 @@
+{
+ "id": "akai-mpk-mini",
+ "name": "Akai MPK Mini",
+ "note": "Eight pads play chords; knobs 1-3 set the lane levels, 4-6 the pans, 7 the velocity and 8 the output volume. These are the usual factory CCs and notes: if your preset differs, press Learn and move the control.",
+ "ports": [
+  [
+   "mpk",
+   "mini"
+  ]
+ ],
+ "bindings": [
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 36
+   },
+   "action": {
+    "pad": 0
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 37
+   },
+   "action": {
+    "pad": 1
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 38
+   },
+   "action": {
+    "pad": 2
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 39
+   },
+   "action": {
+    "pad": 3
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 40
+   },
+   "action": {
+    "pad": 4
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 41
+   },
+   "action": {
+    "pad": 5
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 42
+   },
+   "action": {
+    "pad": 6
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 10,
+    "number": 43
+   },
+   "action": {
+    "pad": 7
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 70
+   },
+   "action": {
+    "lane_level": "Chords"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 71
+   },
+   "action": {
+    "lane_level": "Bass"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 72
+   },
+   "action": {
+    "lane_level": "Melody"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 73
+   },
+   "action": {
+    "lane_pan": "Chords"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 74
+   },
+   "action": {
+    "lane_pan": "Bass"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 75
+   },
+   "action": {
+    "lane_pan": "Melody"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 76
+   },
+   "action": "velocity"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 77
+   },
+   "action": "output_volume"
+  }
+ ]
+}

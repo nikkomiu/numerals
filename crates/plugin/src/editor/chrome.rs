@@ -12,6 +12,9 @@
 //! Moving the window by its app bar is done here on every platform: the window follows the
 //! pointer while the bar is dragged, and double-clicking the bar maximizes it.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// What the app bar asks of the window this frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WinCmd {
@@ -49,7 +52,47 @@ pub const BAR_HEIGHT: Option<f32> = if cfg!(target_os = "macos") {
 
 /// Followed only by the standalone app's frame.
 #[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+/// The close guard. While it is up, a request to close the window (its close button, Quit, or
+/// Alt+F4 on Windows) is held back and reported to the editor instead, which asks about unsaved
+/// changes. On Linux the window manager's own close (Alt+F4) is not caught: baseview handles it
+/// before the app sees it.
+static HOLD_CLOSE: AtomicBool = AtomicBool::new(false);
+static CLOSE_ASKED: AtomicBool = AtomicBool::new(false);
+type Wake = Box<dyn Fn() + Send>;
+static WAKE: Mutex<Option<Wake>> = Mutex::new(None);
+
+/// Hold back closing (true while there are unsaved changes), and how to wake the editor when
+/// a close is held back.
+#[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+pub fn hold_close(on: bool, wake: impl FnOnce() -> Wake) {
+    HOLD_CLOSE.store(on, Ordering::Relaxed);
+    let mut w = WAKE.lock().unwrap_or_else(|e| e.into_inner());
+    if w.is_none() {
+        *w = Some(wake());
+    }
+}
+
+/// Whether a close was held back since the last call.
+#[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+pub fn take_close_request() -> bool {
+    CLOSE_ASKED.swap(false, Ordering::Relaxed)
+}
+
+/// Called when something asks the window to close. Returns true if the close is held back.
+#[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+fn hold_back_close() -> bool {
+    if !HOLD_CLOSE.load(Ordering::Relaxed) {
+        return false;
+    }
+    CLOSE_ASKED.store(true, Ordering::Relaxed);
+    if let Some(wake) = WAKE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        wake();
+    }
+    true
+}
+
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(feature = "standalone"), allow(dead_code))]
 enum Track {
     Move {
         cursor: (f64, f64),
@@ -108,7 +151,11 @@ impl Chrome {
             match *cmd {
                 WinCmd::Minimize => sys::minimize(h),
                 WinCmd::ToggleMaximize => sys::toggle_maximize(h),
-                WinCmd::Close => sys::close(h),
+                WinCmd::Close => {
+                    if !hold_back_close() {
+                        sys::close(h);
+                    }
+                }
                 WinCmd::MoveStart(at) => {
                     self.track = on_screen(Some(at))
                         .zip(sys::origin(h))
@@ -188,8 +235,9 @@ mod sys {
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSTitlebarSeparatorStyle, NSToolbar, NSView, NSWindow, NSWindowStyleMask,
-        NSWindowTitleVisibility, NSWindowToolbarStyle,
+        NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSTitlebarSeparatorStyle,
+        NSToolbar, NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
+        NSWindowToolbarStyle,
     };
     use objc2_foundation::{NSPoint, ns_string};
     use raw_window_handle::RawWindowHandle;
@@ -217,7 +265,59 @@ mod sys {
         w.setToolbar(Some(&toolbar));
         w.setToolbarStyle(NSWindowToolbarStyle::Unified);
         w.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+        // The app bar moves the window itself, and only from its background: AppKit would
+        // otherwise move it from any press in the title bar area, controls included.
+        w.setMovable(false);
+        guard_close(&w);
         true
+    }
+
+    /// baseview's `windowShouldClose:` always lets the window close. Wrap it, so the close
+    /// guard can hold a close back (the close button, ⌘W and Quit all come through here).
+    fn guard_close(w: &NSWindow) {
+        use objc2::runtime::{AnyObject, Bool, Imp, Sel};
+        use objc2::{msg_send, sel};
+        use std::sync::OnceLock;
+        static ORIGINAL: OnceLock<Imp> = OnceLock::new();
+
+        unsafe extern "C-unwind" fn should_close(
+            this: *mut AnyObject,
+            cmd: Sel,
+            sender: *mut AnyObject,
+        ) -> Bool {
+            if super::hold_back_close() {
+                return Bool::NO;
+            }
+            let Some(original) = ORIGINAL.get() else {
+                return Bool::YES;
+            };
+            // SAFETY: `original` is the method's own implementation, which has this signature.
+            unsafe {
+                let f: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool =
+                    std::mem::transmute(*original);
+                f(this, cmd, sender)
+            }
+        }
+
+        if ORIGINAL.get().is_some() {
+            return;
+        }
+        // SAFETY: reading the delegate of a live window on the main thread.
+        let delegate: *mut AnyObject = unsafe { msg_send![w, delegate] };
+        // SAFETY: a non-null delegate is a live object.
+        let Some(delegate) = (unsafe { delegate.as_ref() }) else {
+            return;
+        };
+        let Some(method) = delegate.class().instance_method(sel!(windowShouldClose:)) else {
+            return;
+        };
+        type ShouldClose = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> Bool;
+        let ours: ShouldClose = should_close;
+        // SAFETY: the replacement has the method's signature (self, _cmd, sender) -> BOOL, and
+        // it calls the original, kept above, for everything it does not hold back.
+        let original =
+            unsafe { method.set_implementation(std::mem::transmute::<ShouldClose, Imp>(ours)) };
+        let _ = ORIGINAL.set(original);
     }
 
     pub fn each_frame(_h: RawWindowHandle, _bar_height: f32) {}
@@ -250,7 +350,26 @@ mod sys {
     }
 
     pub fn close(h: RawWindowHandle) {
-        later(h, |w| w.performClose(None));
+        later(h, |w| {
+            w.performClose(None);
+            // Closing the window stops the app's run loop, but AppKit only notices after the
+            // next event, and this runs outside one: post an empty event to wake it.
+            if let Some(mtm) = MainThreadMarker::new()
+                && let Some(ev) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+                    NSEventType::ApplicationDefined,
+                    NSPoint::new(0.0, 0.0),
+                    NSEventModifierFlags::empty(),
+                    0.0,
+                    0,
+                    None,
+                    0,
+                    0,
+                    0,
+                )
+            {
+                NSApplication::sharedApplication(mtm).postEvent_atStart(&ev, false);
+            }
+        });
     }
 
     pub fn origin(h: RawWindowHandle) -> Option<(f64, f64)> {
@@ -339,6 +458,7 @@ mod sys {
                     };
                     hit as LRESULT
                 }
+                WM_CLOSE if super::hold_back_close() => 0,
                 WM_APPLY_FRAME => {
                     apply_frame(hwnd);
                     0

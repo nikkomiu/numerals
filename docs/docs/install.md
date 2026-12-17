@@ -4,21 +4,26 @@ title: Install
 
 # Install
 
-Download the zip for your system from the
-[releases page](https://github.com/nikkomiu/numerals/releases):
+Download the installer for your system from the
+[releases page](https://github.com/nikkomiu/numerals/releases). Each installs both the
+standalone app and the CLAP plugin.
 
-| System | File |
-|---|---|
-| macOS (Apple silicon and Intel) | `Numerals-<version>-macos-universal.zip` |
-| Windows (64-bit) | `Numerals-<version>-windows-x86_64.zip` |
-| Linux (64-bit) | `Numerals-<version>-linux-x86_64.zip` |
+| System | File | What it does |
+|---|---|---|
+| macOS (Apple silicon and Intel) | `Numerals-<version>-macos-universal.dmg` | Open it and run `Numerals-<version>.pkg`. It puts the app in **Applications** and the plugin in `/Library/Audio/Plug-Ins/CLAP`. Choose **Customize** to install only one. |
+| Windows (64-bit) | `Numerals-<version>-windows-x86_64-setup.exe` | Installs the app in **Program Files** (with a Start menu entry) and the plugin in `C:\Program Files\Common Files\CLAP`. Pick **App only** or **Plugin only** to install one. Remove it from **Settings › Apps**. |
+| Debian, Ubuntu and derivatives | `numerals_<version>_amd64.deb` | `sudo apt install ./numerals_<version>_amd64.deb`. The app goes in `/usr/bin` with a menu entry, the plugin in `/usr/lib/clap`. |
+| Other Linux | `Numerals-<version>-linux-x86_64.tar.gz` | Unpack it and run `./install.sh` (for you: `~/.local/bin` and `~/.clap`) or `sudo ./install.sh --system` (for everyone). `./install.sh --uninstall` removes it. |
+| Linux, app only | `Numerals-<version>-x86_64.AppImage` | Make it executable and run it. The plugin is not in it. |
 
-Each zip holds the plugin (`Numerals.clap`) and the standalone app. `SHA256SUMS.txt` on the
-release page lists checksums if you want to verify the download.
+There is also a zip for each system with the plugin (`Numerals.clap`) and the app, to install by
+hand. `SHA256SUMS.txt` on the release page lists checksums if you want to verify a download.
 
-## The plugin
+After installing, rescan plugins in your DAW to find Numerals.
 
-Copy `Numerals.clap` to your system's CLAP folder, then rescan plugins in your DAW.
+## Installing by hand
+
+Copy `Numerals.clap` from the zip to your system's CLAP folder, then rescan plugins in your DAW.
 
 | System | Folder |
 |---|---|
@@ -30,7 +35,7 @@ Numerals is a CLAP plugin only. Your DAW needs to support CLAP: Bitwig Studio, R
 Studio One and others do. See [DAW setup](guide/daw-setup.md) for routing its MIDI to an
 instrument.
 
-## The standalone app
+For the app:
 
 - **macOS:** move `Numerals.app` to `Applications`.
 - **Windows:** keep `numerals.exe` anywhere you like and run it.
@@ -39,11 +44,12 @@ instrument.
 
 See [Standalone app](standalone.md) for picking audio and MIDI devices.
 
-:::note[First launch on macOS]
+:::note[First launch]
 
-Release builds are not notarized by Apple, so macOS may refuse to open them the first time. If
-it does, open **System Settings → Privacy & Security**, find the message about Numerals, and
-choose **Open Anyway**. Your DAW may need the same for the plugin.
+Releases are not yet signed. On macOS, Apple has not notarized them, so macOS may refuse to
+open the installer or the app the first time. If it does, open **System Settings → Privacy &
+Security**, find the message about Numerals, and choose **Open Anyway**. On Windows, SmartScreen
+may warn about an unknown publisher: choose **More info → Run anyway**.
 
 :::
 
@@ -54,10 +60,18 @@ You need Rust 1.95 or later.
 ```bash
 git clone https://github.com/nikkomiu/numerals
 cd numerals
-cargo xtask bundle numerals --release   # the plugin, in target/bundled
-cargo build -p numerals-app --release   # the app, in target/release
+cargo xtask install     # build the plugin and the app, and install them for you
 ```
 
-On Linux, install the ALSA, JACK, X11 and OpenGL development packages first. On Debian and
+`cargo xtask help` lists the other tasks: `cargo plugin` and `cargo app` build just one of
+them, `cargo installer` builds this system's installers into `target/dist`, and
+`cargo xtask install --system` installs for every user. The
+[README](https://github.com/nikkomiu/numerals#build) has the details.
+
+On Linux, install the ALSA, JACK, X11, OpenGL and D-Bus development packages first. On Debian and
 Ubuntu, [`.github/scripts/linux-deps.sh`](https://github.com/nikkomiu/numerals/blob/main/.github/scripts/linux-deps.sh)
 installs them all.
+
+To build the installers, see the scripts in
+[`packaging/`](https://github.com/nikkomiu/numerals/tree/main/packaging) and the release
+workflow that runs them.

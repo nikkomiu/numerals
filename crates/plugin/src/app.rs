@@ -282,9 +282,29 @@ pub fn save_prefs(prefs: &UiPrefs, last_file: Option<&Path>) -> std::io::Result<
     s.save_to(&path)
 }
 
+/// Save only the layout preferences, leaving the rest of the settings file (the standalone
+/// app's devices and last file) as it is. The plugin uses this.
+pub fn save_prefs_only(prefs: &UiPrefs) -> std::io::Result<()> {
+    let path = settings_path();
+    let mut s = Settings::load_from(&path);
+    if s.prefs == *prefs {
+        return Ok(());
+    }
+    s.prefs = prefs.clone();
+    s.save_to(&path)
+}
+
+/// The preferences saved in the settings file, which the standalone app and the plugin share.
+/// A new plugin instance starts from these; a project that saved its own keeps them.
+pub fn saved_prefs() -> UiPrefs {
+    Settings::load_from(&settings_path()).prefs
+}
+
 enum SaveJob {
     Session(String),
-    Prefs(UiPrefs, Option<PathBuf>),
+    Prefs(Box<UiPrefs>, Option<PathBuf>),
+    /// Preferences from the plugin, which has no last file to keep.
+    PluginPrefs(Box<UiPrefs>),
 }
 
 /// Queue a save on a background thread, which writes the latest of each kind a moment later.
@@ -299,10 +319,11 @@ fn queue(job: SaveJob) {
             .name("numerals-autosave".into())
             .spawn(move || {
                 while let Ok(first) = rx.recv() {
-                    let (mut session, mut prefs) = (None, None);
+                    let (mut session, mut prefs, mut plugin_prefs) = (None, None, None);
                     let mut take = |j: SaveJob| match j {
                         SaveJob::Session(s) => session = Some(s),
                         SaveJob::Prefs(p, f) => prefs = Some((p, f)),
+                        SaveJob::PluginPrefs(p) => plugin_prefs = Some(p),
                     };
                     take(first);
                     while let Ok(j) = rx.recv_timeout(std::time::Duration::from_millis(300)) {
@@ -314,6 +335,9 @@ fn queue(job: SaveJob) {
                     }
                     if let Some((p, f)) = prefs {
                         let _ = save_prefs(&p, f.as_deref());
+                    }
+                    if let Some(p) = plugin_prefs {
+                        let _ = save_prefs_only(&p);
                     }
                 }
             })
@@ -333,9 +357,14 @@ pub fn queue_session(song: &numerals_model::Song) {
 /// Save the layout and last file, in the background.
 pub fn queue_prefs(prefs: &UiPrefs, last_file: Option<&Path>) {
     queue(SaveJob::Prefs(
-        prefs.clone(),
+        Box::new(prefs.clone()),
         last_file.map(Path::to_path_buf),
     ));
+}
+
+/// Save the layout preferences from the plugin, in the background.
+pub fn queue_plugin_prefs(prefs: &UiPrefs) {
+    queue(SaveJob::PluginPrefs(Box::new(prefs.clone())));
 }
 
 /// Run the standalone app. Returns false if the audio backend or window failed.
@@ -389,7 +418,6 @@ mod tests {
         let s = Settings {
             midi_input: Some("Keys".into()),
             prefs: UiPrefs {
-                outputs: true,
                 zoom: 1.5,
                 ..Default::default()
             },

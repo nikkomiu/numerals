@@ -35,6 +35,9 @@ begin with). Change it with the duration keys before you type:
 Hold <kbd>Shift</kbd> to *add* to the length instead: <kbd>;</kbd> then <kbd>Shift</kbd>+<kbd>L</kbd>
 is a bar and a half. With a chord selected, the same keys resize it.
 
+Clicking a chord, or dragging its end to resize it, also sets the new chord length to that
+chord's, so the next chord you type matches it.
+
 You can also click any chord in the [palette](palette.md), or type a whole progression in the
 palette's [Find tab](palette.md#find).
 

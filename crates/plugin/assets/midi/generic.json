@@ -1,0 +1,7 @@
+{
+ "id": "generic",
+ "name": "Other controller",
+ "note": "Any MIDI controller: choose its port, then press Learn on a row and move a control to bind it.",
+ "ports": [],
+ "bindings": []
+}

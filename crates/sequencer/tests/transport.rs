@@ -39,6 +39,8 @@ struct Host {
     preview_playing: bool,
     time_sig: Option<(i32, i32)>,
     give_transport: bool,
+    /// Automated settings, applied to every block.
+    info: BlockInfo,
 }
 
 impl Host {
@@ -54,6 +56,7 @@ impl Host {
             preview_playing: false,
             time_sig: Some((4, 4)),
             give_transport: true,
+            info: BlockInfo::default(),
         }
     }
 
@@ -72,6 +75,7 @@ impl Host {
             bass_octave: 0,
             velocity: 80.0 / 127.0,
             preview_playing: self.preview_playing,
+            ..self.info
         };
         let base = self.sample;
         let log = &mut self.log;
@@ -503,5 +507,85 @@ fn input_echoes_through_the_melody_lane() {
     h.seq.input_note(0, true, 67, 0.5);
     h.block();
     assert!(!h.log.iter().any(|(_, e)| e.key == 67));
+    check_no_hangs(&h.log, true);
+}
+
+/// Two sections: the editor's (chords I V vi IV) and a second with a single vi chord.
+fn two_sections() -> (Song, Key) {
+    let mut s = song();
+    let key = s.active().key;
+    s.add_section();
+    let sec = s.active_mut();
+    sec.key = key;
+    edit::insert(sec, 0, edit::WHOLE, Content::Chord(Chord::diatonic(6)));
+    s.step_active_section(-1);
+    (s, key)
+}
+
+#[test]
+fn automated_section_plays_instead_of_the_editors() {
+    let (s, key) = two_sections();
+    let mut h = Host::new(&s);
+    h.info.section = Some(1);
+    h.block();
+    let first: Vec<u8> = h
+        .log
+        .iter()
+        .filter(|(_, e)| e.on)
+        .map(|(_, e)| e.key)
+        .collect();
+    let mut want = notes_of(key, 6);
+    want.dedup();
+    assert!(
+        first.iter().all(|k| want.contains(k)),
+        "{first:?} vs {want:?}"
+    );
+    // Out of range falls back to the editor's section.
+    let mut h = Host::new(&s);
+    h.info.section = Some(9);
+    h.block();
+    assert_eq!(h.ons_at(0), notes_of(key, 1));
+}
+
+#[test]
+fn automated_section_switch_during_play_does_not_hang() {
+    let (s, _) = two_sections();
+    let mut h = Host::new(&s);
+    h.run_until_sample(5 * BLOCK as u64);
+    h.info.section = Some(1);
+    h.run_until_sample(10 * BLOCK as u64);
+    h.info.section = None;
+    h.run_until_sample(15 * BLOCK as u64);
+    h.playing = false;
+    h.block();
+    check_no_hangs(&h.log, true);
+}
+
+#[test]
+fn start_offset_shifts_the_section() {
+    let s = song();
+    let key = s.active().key;
+    let mut h = Host::new(&s);
+    h.info.start_bars = 1;
+    h.info.start_beats = 2;
+    // 4 + 2 beats in.
+    let start = beat_sample(6.0, 120.0);
+    h.run_until_sample(start + BLOCK as u64);
+    assert!(h.log.iter().all(|(t, _)| *t >= start));
+    assert_eq!(h.ons_at(start), notes_of(key, 1));
+}
+
+#[test]
+fn muting_a_lane_releases_and_silences_it() {
+    let s = song();
+    let mut h = Host::new(&s);
+    h.run_until_sample(3 * BLOCK as u64);
+    assert!(h.seq.sounding_count() > 0);
+    h.info.muted = [true, true, true];
+    h.block();
+    assert_eq!(h.seq.sounding_count(), 0);
+    let n = h.log.len();
+    h.run_until_sample(beat_sample(10.0, 120.0));
+    assert_eq!(h.log.len(), n, "a muted lane plays nothing");
     check_no_hangs(&h.log, true);
 }

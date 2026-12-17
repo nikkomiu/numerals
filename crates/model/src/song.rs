@@ -270,9 +270,44 @@ pub struct LaneConfig {
     pub channel: u8,
     /// Play through the built-in preview sound.
     pub audio_preview: bool,
+    /// The lane's colour, an index into the editor's lane colours. `None` is the lane's own.
+    #[serde(default)]
+    pub color: Option<u8>,
+    /// What the lane sounds like when a sound pack is loaded. `None` is the lane's default
+    /// General MIDI instrument ([`Lane::default_sound`]).
+    #[serde(default)]
+    pub sound: Option<Sound>,
+}
+
+/// A lane's sound: the built-in synth, or a General MIDI instrument from the loaded sound pack.
+/// Program numbers are the same in every General MIDI pack, so a song sounds alike with any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Sound {
+    #[default]
+    Builtin,
+    /// A preset by MIDI bank and program number (0-127).
+    Program { bank: u16, program: u8 },
+}
+
+impl Lane {
+    /// The General MIDI instrument a lane starts with: piano for chords, fingered electric bass
+    /// for bass, and flute for the melody.
+    pub const fn default_sound(self) -> Sound {
+        let program = match self {
+            Lane::Chords => 0,
+            Lane::Bass => 33,
+            Lane::Melody => 73,
+        };
+        Sound::Program { bank: 0, program }
+    }
 }
 
 impl LaneConfig {
+    /// The lane's sound, with its default filled in.
+    pub fn sound(&self) -> Sound {
+        self.sound.unwrap_or(self.lane.default_sound())
+    }
+
     pub fn default_for(lane: Lane) -> Self {
         match lane {
             Lane::Chords => LaneConfig {
@@ -280,20 +315,67 @@ impl LaneConfig {
                 midi_out: true,
                 channel: 1,
                 audio_preview: true,
+                color: None,
+                sound: None,
             },
             Lane::Bass => LaneConfig {
                 lane,
                 midi_out: false,
                 channel: 2,
                 audio_preview: false,
+                color: None,
+                sound: None,
             },
             Lane::Melody => LaneConfig {
                 lane,
                 midi_out: true,
                 channel: 3,
                 audio_preview: true,
+                color: None,
+                sound: None,
             },
         }
+    }
+}
+
+/// A progression saved by the user, written in numerals relative to the key (`I V vi IV`), so
+/// it fits any key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomProgression {
+    pub name: String,
+    pub chords: String,
+}
+
+/// What the song is, beyond its music. Every field is free text and may be empty; printing and
+/// exporting include the ones that are filled in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SongInfo {
+    pub title: String,
+    /// Who wrote it.
+    pub author: String,
+    pub arranger: String,
+    pub genre: String,
+    pub copyright: String,
+    #[serde(alias = "description")]
+    pub subtitle: String,
+}
+
+impl SongInfo {
+    /// The one-line fields that are filled in, with their names.
+    pub fn lines(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("Title", &self.title),
+            ("Subtitle", &self.subtitle),
+            ("Author", &self.author),
+            ("Arranger", &self.arranger),
+            ("Genre", &self.genre),
+            ("Copyright", &self.copyright),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name, value.trim()))
+        .filter(|(_, value)| !value.is_empty())
+        .collect()
     }
 }
 
@@ -315,6 +397,12 @@ pub struct Song {
     pub echo_input: bool,
     /// Next id handed to a new section.
     pub next_section_id: u32,
+    /// Progressions saved with this song.
+    #[serde(default)]
+    pub progressions: Vec<CustomProgression>,
+    /// Title, author and the like.
+    #[serde(default)]
+    pub info: SongInfo,
 }
 
 impl Default for Song {
@@ -332,6 +420,8 @@ impl Default for Song {
             ],
             echo_input: true,
             next_section_id: 2,
+            progressions: Vec::new(),
+            info: SongInfo::default(),
         }
     }
 }
@@ -397,6 +487,18 @@ impl Song {
         }
     }
 
+    /// Move the section at `from` so it sits at `to` in tab order (indices into `sections`,
+    /// `to` counted before the move). Out-of-range indices are ignored.
+    pub fn move_section(&mut self, from: usize, to: usize) {
+        let n = self.sections.len();
+        if from >= n || to > n {
+            return;
+        }
+        let s = self.sections.remove(from);
+        let to = if to > from { to - 1 } else { to };
+        self.sections.insert(to.min(n - 1), s);
+    }
+
     /// Select the next (`+1`) or previous (`-1`) section tab.
     pub fn step_active_section(&mut self, delta: i32) {
         let n = self.sections.len() as i32;
@@ -439,5 +541,28 @@ fn section_name(index: usize) -> String {
         ((b'A' + index as u8) as char).to_string()
     } else {
         format!("S{}", index + 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_section_reorders_tabs() {
+        let mut song = Song::default();
+        song.add_section();
+        song.add_section();
+        let ids = |s: &Song| s.sections.iter().map(|x| x.id.0).collect::<Vec<_>>();
+        let start = ids(&song);
+        // First to the end.
+        song.move_section(0, 3);
+        assert_eq!(ids(&song), vec![start[1], start[2], start[0]]);
+        // Last back to the front.
+        song.move_section(2, 0);
+        assert_eq!(ids(&song), start);
+        // Out of range does nothing.
+        song.move_section(5, 0);
+        assert_eq!(ids(&song), start);
     }
 }

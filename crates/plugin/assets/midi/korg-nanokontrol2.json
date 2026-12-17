@@ -1,0 +1,162 @@
+{
+ "id": "korg-nanokontrol2",
+ "name": "Korg nanoKONTROL2",
+ "note": "Faders 1-3 set the lane levels and fader 8 the output volume; knobs 1-3 set the pans; the S buttons turn lane sounds on and off; the transport buttons play, record and move the cursor. Uses the factory CC mode.",
+ "ports": [
+  [
+   "nanokontrol2"
+  ],
+  [
+   "nanokontrol",
+   "2"
+  ]
+ ],
+ "bindings": [
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 0
+   },
+   "action": {
+    "lane_level": "Chords"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 1
+   },
+   "action": {
+    "lane_level": "Bass"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 2
+   },
+   "action": {
+    "lane_level": "Melody"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 7
+   },
+   "action": "output_volume"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 16
+   },
+   "action": {
+    "lane_pan": "Chords"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 17
+   },
+   "action": {
+    "lane_pan": "Bass"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 18
+   },
+   "action": {
+    "lane_pan": "Melody"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 32
+   },
+   "action": {
+    "lane_sound": "Chords"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 33
+   },
+   "action": {
+    "lane_sound": "Bass"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 34
+   },
+   "action": {
+    "lane_sound": "Melody"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 41
+   },
+   "action": "play_stop"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 45
+   },
+   "action": "record_arm"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 58
+   },
+   "action": "prev_section"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 59
+   },
+   "action": "next_section"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 43
+   },
+   "action": "cursor_left"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 1,
+    "number": 44
+   },
+   "action": "cursor_right"
+  }
+ ]
+}

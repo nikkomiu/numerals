@@ -14,11 +14,14 @@ open section at the song tempo, and the **Starts at** setting is hidden.
 ## Menus
 
 On macOS the menus are in the menu bar at the top of the screen. The **Numerals** menu holds
-**About Numerals**, **Settings…** and **Quit**; **File** and **Edit** hold the rest.
+**About Numerals**, **Settings…** and **Quit**; **File**, **Edit** and **View** hold the rest.
+**View** shows and hides the panels: Melody lane <kbd>⌘1</kbd>, Piano and fretboard <kbd>⌘2</kbd>,
+Chord palette <kbd>⌘3</kbd> and Inspector <kbd>⌘4</kbd>, in the order of the buttons at the top
+right. The inspector's tabs have their own shortcuts, listed in the [keyboard reference](reference/keyboard.md).
 
-On Linux, Numerals puts **File** and **Edit** in the desktop's global menu bar when it has one
-(as on KDE Plasma, or GNOME with an app-menu extension). Otherwise, and on Windows, they sit at
-the left of the Numerals top bar.
+On Linux, Numerals puts **File**, **Edit** and **View** in the desktop's global menu bar when it
+has one (as on KDE Plasma, or GNOME with an app-menu extension). Otherwise, and on Windows, they
+sit at the left of the Numerals top bar. The View shortcuts use <kbd>Ctrl</kbd> there.
 
 See [Files](guide/files.md) for the **File** menu.
 
@@ -32,8 +35,30 @@ Linux. Pick a page on the left.
 ![The Interface settings](/img/screenshots/settings-interface.png)
 
 **Invert horizontal scrolling** and **Invert vertical scrolling** turn the scroll direction
-around on the staff and lanes, if they move the wrong way for your mouse or trackpad. Changes
-apply right away. The plugin has this page too, under **Edit › Settings…**.
+around on the staff and lanes, if they move the wrong way for your mouse or trackpad.
+
+**Palette chords** sets how you hear a chord in the palette before placing it: **Hover to
+hear**, **Right-click to hear**, or **Shift + hover to hear**. A click always places it.
+
+**Octave names** sets the number of middle C in note names: **C4** (scientific pitch, the
+default), **C3** or **C5**, to match your DAW.
+
+Changes apply right away. The plugin has this page too, under **Edit › Settings…**.
+
+### Theme
+
+Colours, glass, shading and animation speed, and themes you save and share. See
+[Themes](guide/themes.md).
+
+### Sounds
+
+Sound packs for real instrument sounds. See [Sounds and instruments](guide/sounds.md).
+
+### Progressions
+
+Your own progressions: a name and chords in numerals for each, such as `I V vi IV`. Edit them
+here, delete one with **−**, or **Add a progression**. They show in the palette's
+[Progressions tab](guide/palette.md#progressions) in every song, in the app and the plugin.
 
 ### Audio and MIDI
 
@@ -86,6 +111,8 @@ Give `--output-device` an empty or unknown name to list the audio outputs it can
 | Linux | `$XDG_CONFIG_HOME/numerals`, or `~/.config/numerals` |
 
 The folder holds `settings.json` (audio, MIDI and interface settings, the panels you have
-open, and the last song file) and `session.numerals`
-(the song you were working on, saved as you go and reopened at start). Set the
+open, and the last song file), `progressions.json` (your own progressions, shared with the
+plugin) and `session.numerals` (the song you were working on, saved as you go and reopened at
+start). A saved Hooktheory password is not here: it is in your system's password store (see
+[Hooktheory import](guide/hooktheory.md#sign-in)). Set the
 `NUMERALS_CONFIG_DIR` environment variable to use another folder.

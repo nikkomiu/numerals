@@ -253,6 +253,10 @@ pub struct Shared {
     pub prefs: Arc<crate::prefs::PrefsStore>,
     /// Running as the standalone app: there is no host transport or host project.
     pub standalone: AtomicBool,
+    /// The host's sample rate, rounded; 0 before the first activation.
+    pub sample_rate: std::sync::atomic::AtomicU32,
+    /// Sound-pack synthesizers on their way to and from the audio thread.
+    pub sound_slot: Mutex<crate::soundfont::SoundSlot>,
 }
 
 impl Shared {

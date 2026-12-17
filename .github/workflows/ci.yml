@@ -86,3 +86,10 @@ jobs:
         run: .github/scripts/install-clap-validator.sh "$CLAP_VALIDATOR_VERSION"
       - name: Validate
         run: clap-validator validate target/bundled/Numerals.clap
+      - name: Check the Linux packages build
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p numerals-app --locked
+          packaging/linux/build-deb.sh target/debug/numerals target/bundled/Numerals.clap 0.0.0 dist
+          packaging/linux/build-tarball.sh target/debug/numerals target/bundled/Numerals.clap 0.0.0 dist
+          dpkg-deb --contents dist/numerals_0.0.0_amd64.deb

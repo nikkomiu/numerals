@@ -2,6 +2,7 @@
 //! one-pole low-pass, with a simple envelope. Not a sound-design feature. Real-time safe: fixed
 //! voice array, no allocation.
 
+use numerals_model::LANES;
 const VOICES: usize = 24;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -16,6 +17,8 @@ enum Stage {
 #[derive(Clone, Copy)]
 struct Voice {
     stage: Stage,
+    /// The lane it plays for (an index into the lane gains).
+    lane: usize,
     key: u8,
     channel: u8,
     note_id: i32,
@@ -29,6 +32,7 @@ struct Voice {
 
 const SILENT: Voice = Voice {
     stage: Stage::Off,
+    lane: 0,
     key: 0,
     channel: 0,
     note_id: 0,
@@ -81,7 +85,7 @@ impl PreviewSynth {
         self.voices = [SILENT; VOICES];
     }
 
-    pub fn note_on(&mut self, key: u8, channel: u8, note_id: i32, velocity: f32) {
+    pub fn note_on(&mut self, lane: usize, key: u8, channel: u8, note_id: i32, velocity: f32) {
         self.clock += 1;
         let slot = self
             .voices
@@ -99,6 +103,7 @@ impl PreviewSynth {
         let inc = freq / self.sample_rate;
         self.voices[slot] = Voice {
             stage: Stage::Attack,
+            lane: lane.min(LANES - 1),
             key,
             channel,
             note_id,
@@ -129,7 +134,9 @@ impl PreviewSynth {
         self.voices.iter().filter(|v| v.stage != Stage::Off).count()
     }
 
-    /// Add `frames` samples into `left` and `right` starting at `start`.
+    /// Add `frames` samples into `left` and `right` starting at `start`, at the overall
+    /// `gain` and each voice's lane gain.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         left: &mut [f32],
@@ -137,6 +144,8 @@ impl PreviewSynth {
         start: usize,
         end: usize,
         gain: f32,
+        lane_gains: [f32; LANES],
+        lane_pans: [f32; LANES],
     ) {
         let end = end.min(left.len()).min(right.len());
         if start >= end {
@@ -146,6 +155,10 @@ impl PreviewSynth {
             if v.stage == Stage::Off {
                 continue;
             }
+            let gain = gain * lane_gains[v.lane];
+            let (pl, pr) = crate::prefs::pan_gains(lane_pans[v.lane]);
+            // Centre keeps its level: the pan law's centre is 3 dB down on each side.
+            let (pl, pr) = (pl * std::f32::consts::SQRT_2, pr * std::f32::consts::SQRT_2);
             for i in start..end {
                 match v.stage {
                     Stage::Attack => {
@@ -182,8 +195,8 @@ impl PreviewSynth {
                 }
                 v.lp += self.lp_coef * (s * 0.5 - v.lp);
                 let out = v.lp * v.env * v.velocity * gain * 0.2;
-                left[i] += out;
-                right[i] += out;
+                left[i] += out * pl;
+                right[i] += out * pr;
             }
         }
     }
@@ -211,15 +224,15 @@ mod tests {
         let mut s = PreviewSynth::new(48_000.0);
         let mut l = vec![0.0; 4800];
         let mut r = vec![0.0; 4800];
-        s.note_on(60, 0, 1, 0.8);
-        s.render(&mut l, &mut r, 0, 4800, 1.0);
+        s.note_on(0, 60, 0, 1, 0.8);
+        s.render(&mut l, &mut r, 0, 4800, 1.0, [1.0; LANES], [0.0; LANES]);
         assert!(l.iter().any(|x| x.abs() > 0.01));
         assert!(l.iter().all(|x| x.is_finite() && x.abs() < 1.0));
         s.note_off(60, 0, 1);
         for _ in 0..20 {
             l.fill(0.0);
             r.fill(0.0);
-            s.render(&mut l, &mut r, 0, 4800, 1.0);
+            s.render(&mut l, &mut r, 0, 4800, 1.0, [1.0; LANES], [0.0; LANES]);
         }
         assert_eq!(s.active_voices(), 0);
     }
@@ -228,7 +241,7 @@ mod tests {
     fn steals_oldest_when_full() {
         let mut s = PreviewSynth::new(48_000.0);
         for k in 0..30 {
-            s.note_on(40 + k, 0, k as i32 + 1, 0.5);
+            s.note_on(0, 40 + k, 0, k as i32 + 1, 0.5);
         }
         assert_eq!(s.active_voices(), VOICES);
     }

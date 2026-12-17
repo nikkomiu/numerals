@@ -7,6 +7,9 @@ title: The palette
 The palette is the dock at the bottom of the window. Click a chord in it to insert it at the
 cursor; hover over one to hear it first. Its tabs give you five ways to find a chord.
 
+To hear chords another way, open **Settings › Interface** and pick **Right-click to hear** or
+**Shift + hover to hear** under Palette chords. A click always places the chord.
+
 Show or hide the palette with its button at the top right, and drag its top edge to make it
 taller.
 
@@ -39,9 +42,22 @@ numeral: `V7`, `ii9`, `I64`, `IVadd9`, `Vsus4`, `bVII`, `V7/vi`, `#ivo`. The ful
 
 ## Progressions
 
-Common progressions, ready to drop in: pop, doo-wop, the jazz ii–V–I, the blues turnaround,
-Pachelbel's canon, a circle of fifths, Mixolydian rock and more. Click **+** on one to add it
-at the cursor, or click a single chord in it.
+Progressions ready to drop in, in three groups:
+
+- **My progressions**: your own, in every song. They are saved with your settings, in
+  `progressions.json` in the [settings folder](../standalone.md).
+- **In this song**: progressions saved in the song file (and so in the host project), to share
+  with whoever opens it.
+- **Common progressions**: pop, doo-wop, the jazz ii–V–I, the blues turnaround, Pachelbel's
+  canon, a circle of fifths, Mixolydian rock and more.
+
+Click **+** on a card to add it at the cursor, or click a single chord in it. Right-click a card
+to copy it to your progressions or the song, or to delete it. Cards are all the same width;
+long progressions wrap onto more lines, split evenly.
+
+**New progression** opens a form: give it a name, type its chords in numerals (such as
+`I V vi IV`, the same as the [Find](#find) tab), choose **My progressions** or **This song**, and
+press **Save**. Edit or delete your own progressions in **Settings › Progressions**.
 
 ![The Progressions tab](/img/screenshots/palette-progressions.png)
 
@@ -53,5 +69,5 @@ songs use it, and import it. This needs a free Hooktheory account. See
 
 ## Launchkey pads
 
-The **Pads** button at the right of the tab bar shows the palette on a Novation Launchkey MK4's
-pads. See [MIDI input](midi-input.md#launchkey-pads).
+A linked Novation Launchkey MK4 shows the palette on its pads. See
+[MIDI input](midi-input.md#launchkey-mk4).

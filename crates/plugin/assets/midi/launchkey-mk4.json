@@ -1,0 +1,306 @@
+{
+ "id": "launchkey-mk4",
+ "name": "Novation Launchkey MK4",
+ "note": "Pads show chords in their colours, the faders set the mixer, and the screen names what you play. Uses the DAW port.",
+ "ports": [
+  [
+   "launchkey",
+   "daw"
+  ],
+  [
+   "midiin2",
+   "launchkey"
+  ],
+  [
+   "midiout2",
+   "launchkey"
+  ]
+ ],
+ "init": [
+  [
+   159,
+   12,
+   127
+  ],
+  [
+   182,
+   29,
+   2
+  ],
+  [
+   182,
+   31,
+   1
+  ]
+ ],
+ "exit": [
+  [
+   159,
+   12,
+   0
+  ]
+ ],
+ "led": {
+  "template": [
+   240,
+   0,
+   32,
+   41,
+   2,
+   "sku",
+   1,
+   67,
+   "id",
+   "r",
+   "g",
+   "b",
+   247
+  ],
+  "variants": [
+   {
+    "contains": "mini",
+    "sku": 19
+   }
+  ],
+  "default_sku": 20
+ },
+ "layout": {
+  "source": {
+   "kind": "cc",
+   "channel": 7,
+   "number": 29
+  },
+  "ours": 2
+ },
+ "screen": "launchkey_mk4",
+ "bindings": [
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 96
+   },
+   "action": {
+    "pad": 0
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 97
+   },
+   "action": {
+    "pad": 1
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 98
+   },
+   "action": {
+    "pad": 2
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 99
+   },
+   "action": {
+    "pad": 3
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 100
+   },
+   "action": {
+    "pad": 4
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 101
+   },
+   "action": {
+    "pad": 5
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 102
+   },
+   "action": {
+    "pad": 6
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 103
+   },
+   "action": {
+    "pad": 7
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 112
+   },
+   "action": {
+    "pad": 8
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 113
+   },
+   "action": {
+    "pad": 9
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 114
+   },
+   "action": {
+    "pad": 10
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 115
+   },
+   "action": {
+    "pad": 11
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 116
+   },
+   "action": {
+    "pad": 12
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 117
+   },
+   "action": {
+    "pad": 13
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 118
+   },
+   "action": {
+    "pad": 14
+   }
+  },
+  {
+   "source": {
+    "kind": "note",
+    "channel": 1,
+    "number": 119
+   },
+   "action": {
+    "pad": 15
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 16,
+    "number": 5
+   },
+   "action": {
+    "lane_level": "Chords"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 16,
+    "number": 6
+   },
+   "action": {
+    "lane_level": "Bass"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 16,
+    "number": 7
+   },
+   "action": {
+    "lane_level": "Melody"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 16,
+    "number": 13
+   },
+   "action": "output_volume"
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 16,
+    "number": 37
+   },
+   "action": {
+    "lane_sound": "Chords"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 16,
+    "number": 38
+   },
+   "action": {
+    "lane_sound": "Bass"
+   }
+  },
+  {
+   "source": {
+    "kind": "cc",
+    "channel": 16,
+    "number": 39
+   },
+   "action": {
+    "lane_sound": "Melody"
+   }
+  }
+ ]
+}

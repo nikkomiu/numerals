@@ -14,7 +14,7 @@
 //! | `8` | Open the chord finder |
 //! | `←` `→` | Move the cursor (`Shift` extends the selection) |
 //! | `↑` `↓` | Change the selected chord's root by one step |
-//! | `C` `X` `V` | Copy, cut, paste |
+//! | `C` `X` `V` | Copy, cut, paste. Pasting Theory Tab JSON imports its chords and melody at the cursor |
 //! | `Shift`+`D` | Duplicate |
 //! | `A` | Select the whole section |
 //! | `Z`, `Shift`+`Z` | Undo, redo |
@@ -39,9 +39,10 @@
 use super::melody::DRAWN_VELOCITY;
 use super::{NumeralsEditor, PaletteTab};
 use egui::{Event, Key};
-use numerals_model::{Content, MelodyNote, Song, edit};
+use numerals_model::{Content, MelodyNote, Song, edit, theorytab};
 use numerals_theory::Chord;
-use std::sync::atomic::Ordering;
+
+use crate::shortcuts::Command;
 
 impl NumeralsEditor {
     pub(super) fn handle_keys(&mut self, ui: &mut egui::Ui, song: &Song) {
@@ -56,9 +57,18 @@ impl NumeralsEditor {
         if !self.staff_focused {
             return;
         }
+        let ctx = ui.ctx().clone();
         let events = ui.input(|i| i.events.clone());
+        let imported = self.import_clipboard(&events, false);
         for ev in events {
             match ev {
+                // The paste shortcut also delivered Theory Tab text, which was just imported.
+                Event::Key { key: Key::V, .. } if imported => {}
+                // These arrive as text too, which is what is used.
+                Event::Key {
+                    key: Key::Semicolon | Key::Slash | Key::Colon | Key::Questionmark,
+                    ..
+                } => {}
                 Event::Key {
                     key,
                     pressed: true,
@@ -66,19 +76,18 @@ impl NumeralsEditor {
                     repeat,
                     ..
                 } => {
-                    self.on_key(key, modifiers, repeat, song);
+                    self.on_key(key, modifiers, repeat, &ctx, song);
                 }
                 Event::Key {
                     key: Key::Enter,
                     pressed: false,
                     ..
                 } => self.stop_audition(),
-                Event::Text(t) => match t.as_str() {
-                    ";" => self.set_duration(edit::WHOLE, false),
-                    ":" => self.set_duration(edit::WHOLE, true),
-                    "/" | "?" => self.split(),
-                    _ => {}
-                },
+                Event::Text(t) => {
+                    if let Some((key, m)) = text_key(&t) {
+                        self.on_key(key, m, false, &ctx, song);
+                    }
+                }
                 Event::Copy => self.copy(false),
                 Event::Cut => self.copy(true),
                 _ => {}
@@ -86,7 +95,14 @@ impl NumeralsEditor {
         }
     }
 
-    fn on_key(&mut self, key: Key, m: egui::Modifiers, repeat: bool, song: &Song) {
+    fn on_key(
+        &mut self,
+        key: Key,
+        m: egui::Modifiers,
+        repeat: bool,
+        ctx: &egui::Context,
+        song: &Song,
+    ) {
         let shift = m.shift;
         let cmd = m.command || m.ctrl;
         let digit = match key {
@@ -105,25 +121,14 @@ impl NumeralsEditor {
             }
             return;
         }
+        // The keys you can change (Settings, Shortcuts).
+        if let Some((c, add)) = self.keymap.lookup(key, &m)
+            && self.run_command(c, add, ctx, song)
+        {
+            return;
+        }
         match key {
-            Key::Num0 if !cmd => self.insert_at_cursor(Content::Rest),
-            Key::Num8 if !cmd => {
-                self.prefs.palette = true;
-                self.prefs.palette_tab = PaletteTab::Find;
-                self.find_focus = true;
-            }
             Key::Delete | Key::Backspace => self.delete(key == Key::Backspace, song),
-            Key::H if !cmd => self.set_duration(edit::SIXTEENTH, shift),
-            Key::J if !cmd => self.set_duration(edit::EIGHTH, shift),
-            Key::K if !cmd => self.set_duration(edit::QUARTER, shift),
-            Key::L if !cmd => self.set_duration(edit::HALF, shift),
-            Key::G if !cmd => self.tie(),
-            Key::E if !cmd => self.modify_chords(|c| {
-                c.size = c.size.cycle();
-                c.inversion = c.inversion.min(c.max_inversion());
-            }),
-            Key::I if !cmd => self.modify_chords(|c| c.inversion = c.cycle_inversion()),
-            Key::P if !cmd => self.prefs.inspector = !self.prefs.inspector,
             Key::ArrowLeft => self.move_cursor(-1, shift, song),
             Key::ArrowRight => self.move_cursor(1, shift, song),
             Key::ArrowUp => self.modify_chords(|c| c.degree = c.degree % 7 + 1),
@@ -131,18 +136,6 @@ impl NumeralsEditor {
             Key::C if !shift => self.copy(false),
             Key::X if !shift => self.copy(true),
             Key::V if !shift => self.paste(),
-            Key::D if shift && !cmd => self.duplicate(),
-            Key::A => {
-                let len = song.active().len_ticks();
-                self.selection = Some((0, len)).filter(|(a, b)| a < b);
-                self.anchor = 0;
-                self.cursor = 0;
-            }
-            Key::Z if shift => self.redo(),
-            Key::Z => self.undo(),
-            Key::Y if cmd => self.redo(),
-            Key::PageUp if shift => self.switch_section(-1),
-            Key::PageDown if shift => self.switch_section(1),
             Key::Enter if !repeat => {
                 if let Some((a, _)) = self.target_range(song) {
                     let s = song.active();
@@ -153,10 +146,6 @@ impl NumeralsEditor {
                     }
                 }
             }
-            Key::Space if !song.linked && !repeat => {
-                let now = self.shared.preview_playing.load(Ordering::Relaxed);
-                self.shared.preview_playing.store(!now, Ordering::Relaxed);
-            }
             Key::Escape => {
                 self.selection = None;
                 self.stop_audition();
@@ -166,25 +155,41 @@ impl NumeralsEditor {
     }
 
     fn handle_melody_keys(&mut self, ui: &mut egui::Ui, song: &Song) {
+        let ctx = ui.ctx().clone();
         let events = ui.input(|i| i.events.clone());
+        let imported = self.import_clipboard(&events, true);
         for ev in events {
             match ev {
+                Event::Key { key: Key::V, .. } if imported => {}
+                Event::Key {
+                    key: Key::Semicolon | Key::Slash | Key::Colon | Key::Questionmark,
+                    ..
+                } => {}
                 Event::Key {
                     key,
                     pressed: true,
                     modifiers,
                     repeat,
                     ..
-                } => self.on_melody_key(key, modifiers, repeat, song),
-                Event::Text(t) if t == ";" || t == ":" => {
-                    self.set_melody_duration(edit::WHOLE, t == ":")
+                } => self.on_melody_key(key, modifiers, repeat, &ctx, song),
+                Event::Text(t) => {
+                    if let Some((key, m)) = text_key(&t) {
+                        self.on_melody_key(key, m, false, &ctx, song);
+                    }
                 }
                 _ => {}
             }
         }
     }
 
-    fn on_melody_key(&mut self, key: Key, m: egui::Modifiers, repeat: bool, song: &Song) {
+    fn on_melody_key(
+        &mut self,
+        key: Key,
+        m: egui::Modifiers,
+        repeat: bool,
+        ctx: &egui::Context,
+        song: &Song,
+    ) {
         let cmd = m.command || m.ctrl;
         let sec = song.active();
         let len = sec.len_ticks();
@@ -213,15 +218,12 @@ impl NumeralsEditor {
             }
             return;
         }
+        if let Some((c, add)) = self.keymap.lookup(key, &m)
+            && self.run_command(c, add, ctx, song)
+        {
+            return;
+        }
         match key {
-            Key::Num0 if !cmd => {
-                self.melody_cursor = (self.melody_cursor + self.melody_duration).min(len);
-                self.melody_sel = None;
-            }
-            Key::H if !cmd => self.set_melody_duration(edit::SIXTEENTH, m.shift),
-            Key::J if !cmd => self.set_melody_duration(edit::EIGHTH, m.shift),
-            Key::K if !cmd => self.set_melody_duration(edit::QUARTER, m.shift),
-            Key::L if !cmd => self.set_melody_duration(edit::HALF, m.shift),
             Key::ArrowUp | Key::ArrowDown => {
                 let up = key == Key::ArrowUp;
                 let d: i16 = if up { 1 } else { -1 };
@@ -292,11 +294,71 @@ impl NumeralsEditor {
                 self.melody_sel = None;
                 self.stop_audition();
             }
-            Key::Z | Key::Y | Key::Space | Key::P | Key::PageUp | Key::PageDown => {
-                self.on_key(key, m, repeat, song)
-            }
             _ => {}
         }
+    }
+
+    /// Do a command that a key (or a shortcut in a menu) is bound to. Returns false if it does
+    /// not apply here: a staff command with the melody grid focused, or a file command in a
+    /// plugin, so the key can do its other job.
+    pub(super) fn run_command(
+        &mut self,
+        c: Command,
+        add: bool,
+        ctx: &egui::Context,
+        song: &Song,
+    ) -> bool {
+        if (c.standalone_only() && !self.standalone) || (c.staff_only() && self.melody_focused) {
+            return false;
+        }
+        if let Some(mc) = c.menu() {
+            self.run_menu(mc, ctx, song);
+            return true;
+        }
+        let melody = self.melody_focused;
+        let dur = |s: &mut Self, ticks: u32| {
+            if melody {
+                s.set_melody_duration(ticks, add)
+            } else {
+                s.set_duration(ticks, add)
+            }
+        };
+        match c {
+            Command::InsertRest if melody => {
+                self.melody_cursor =
+                    (self.melody_cursor + self.melody_duration).min(song.active().len_ticks());
+                self.melody_sel = None;
+            }
+            Command::InsertRest => self.insert_at_cursor(Content::Rest),
+            Command::FindChord => {
+                self.prefs.palette = true;
+                self.prefs.palette_tab = PaletteTab::Find;
+                self.find_focus = true;
+            }
+            Command::Sixteenth => dur(self, edit::SIXTEENTH),
+            Command::Eighth => dur(self, edit::EIGHTH),
+            Command::Quarter => dur(self, edit::QUARTER),
+            Command::Half => dur(self, edit::HALF),
+            Command::Whole => dur(self, edit::WHOLE),
+            Command::Tie => self.tie(),
+            Command::CycleSize => self.modify_chords(|c| {
+                c.size = c.size.cycle();
+                c.inversion = c.inversion.min(c.max_inversion());
+            }),
+            Command::CycleInversion => self.modify_chords(|c| c.inversion = c.cycle_inversion()),
+            Command::Split => self.split(),
+            Command::DuplicateSelection => self.duplicate(),
+            Command::SelectAll => {
+                let len = song.active().len_ticks();
+                self.selection = Some((0, len)).filter(|(a, b)| a < b);
+                self.anchor = 0;
+                self.cursor = 0;
+            }
+            Command::PrevSection => self.switch_section(-1),
+            Command::NextSection => self.switch_section(1),
+            _ => return false,
+        }
+        true
     }
 
     /// Set the length for new melody notes, and resize the selected note.
@@ -394,7 +456,7 @@ impl NumeralsEditor {
         }
     }
 
-    fn move_cursor(&mut self, dir: i32, extend: bool, song: &Song) {
+    pub(super) fn move_cursor(&mut self, dir: i32, extend: bool, song: &Song) {
         let s = song.active();
         let len = s.len_ticks();
         let here = self.cursor;
@@ -444,6 +506,44 @@ impl NumeralsEditor {
         }
     }
 
+    /// Import Theory Tab JSON that a paste delivered as text, at the chord cursor or (with the
+    /// melody grid focused) the melody cursor. Returns whether there was any to import.
+    fn import_clipboard(&mut self, events: &[Event], melody: bool) -> bool {
+        let Some(text) = events.iter().find_map(|e| match e {
+            Event::Text(t) if theorytab::looks_like(t) => Some(t),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let imp = match theorytab::parse(text) {
+            Ok(i) => i,
+            Err(e) => {
+                self.say(format!("Could not import Theory Tab data: {e}"));
+                return true;
+            }
+        };
+        let at = if melody {
+            self.melody_cursor
+        } else {
+            self.cursor
+        };
+        let end = self.edit(|song| theorytab::apply(song.active_mut(), at, &imp));
+        self.selection = None;
+        if melody {
+            self.melody_cursor = end;
+        } else {
+            self.cursor = end;
+        }
+        self.say(format!(
+            "Imported {} chord{} and {} note{} from Theory Tab (Z to undo)",
+            imp.chords.len(),
+            if imp.chords.len() == 1 { "" } else { "s" },
+            imp.notes.len(),
+            if imp.notes.len() == 1 { "" } else { "s" },
+        ));
+        true
+    }
+
     fn paste(&mut self) {
         let Some((clip, len)) = self.clipboard.clone() else {
             return;
@@ -471,5 +571,19 @@ impl NumeralsEditor {
             .edit(|song| song.step_active_section(delta));
         self.cursor = 0;
         self.selection = None;
+    }
+}
+
+/// A typed character that is a key of its own on the keyboard but arrives as text: `;` and `:`,
+/// `/` and `?`, as the key and Shift.
+fn text_key(t: &str) -> Option<(Key, egui::Modifiers)> {
+    let shift = egui::Modifiers::SHIFT;
+    let none = egui::Modifiers::NONE;
+    match t {
+        ";" => Some((Key::Semicolon, none)),
+        ":" => Some((Key::Semicolon, shift)),
+        "/" => Some((Key::Slash, none)),
+        "?" => Some((Key::Slash, shift)),
+        _ => None,
     }
 }

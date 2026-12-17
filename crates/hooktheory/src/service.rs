@@ -2,6 +2,7 @@
 //! The editor sends [`Request`]s and polls for [`Reply`]s each frame.
 
 use crate::api::{Api, ApiError, Node, SongRef, Transport};
+use crate::credentials::{CredentialStore, SystemStore};
 use crate::http::UreqTransport;
 use numerals_theory::Mode;
 use std::fmt;
@@ -9,16 +10,19 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
 pub enum Request {
+    /// Sign in; with `remember`, also keep the credentials in the secure store (and in memory,
+    /// to renew the token).
     SignIn {
         username: String,
         password: String,
+        remember: bool,
     },
+    /// Sign in with the credentials in the secure store, if there are any.
+    SignInSaved,
+    /// Sign out and forget any saved credentials.
     SignOut,
     /// Next chords after `path` (`None` for the first chord).
-    Nodes {
-        path: Option<String>,
-        mode: Mode,
-    },
+    Nodes { path: Option<String>, mode: Mode },
     Songs {
         path: String,
         page: u32,
@@ -30,10 +34,13 @@ impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             // Never print the password.
-            Request::SignIn { username, .. } => write!(
+            Request::SignIn {
+                username, remember, ..
+            } => write!(
                 f,
-                "SignIn {{ username: {username:?}, password: <redacted> }}"
+                "SignIn {{ username: {username:?}, password: <redacted>, remember: {remember} }}"
             ),
+            Request::SignInSaved => write!(f, "SignInSaved"),
             Request::SignOut => write!(f, "SignOut"),
             Request::Nodes { path, mode } => {
                 write!(f, "Nodes {{ path: {path:?}, mode: {mode:?} }}")
@@ -52,8 +59,14 @@ impl fmt::Debug for Request {
 pub enum Reply {
     SignedIn {
         username: String,
+        /// The credentials are saved and the session renews itself.
+        remembered: bool,
     },
+    /// [`Request::SignInSaved`] found nothing saved.
+    NothingSaved,
     SignedOut,
+    /// The secure store failed (the sign-in itself may still have worked).
+    StoreFailed(String),
     Nodes {
         path: Option<String>,
         nodes: Vec<Node>,
@@ -74,13 +87,17 @@ pub struct Service {
 }
 
 impl Service {
-    /// Start a worker that talks to the real API.
+    /// Start a worker that talks to the real API and the system's secure store.
     pub fn spawn() -> Self {
-        Self::spawn_with(UreqTransport::new)
+        Self::spawn_with(UreqTransport::new, SystemStore)
     }
 
-    /// Start a worker with a custom transport. The transport is created on the worker thread.
-    pub fn spawn_with<T: Transport, F: FnOnce() -> T + Send + 'static>(make: F) -> Self {
+    /// Start a worker with a custom transport and credential store. The transport is created
+    /// on the worker thread.
+    pub fn spawn_with<T: Transport, F: FnOnce() -> T + Send + 'static>(
+        make: F,
+        store: impl CredentialStore,
+    ) -> Self {
         let (req_tx, req_rx) = channel::<Request>();
         let (rep_tx, rep_rx) = channel::<Reply>();
         let handle = std::thread::Builder::new()
@@ -89,17 +106,64 @@ impl Service {
                 let mut api = Api::new(make());
                 while let Ok(req) = req_rx.recv() {
                     let reply = match req {
-                        Request::SignIn { username, password } => {
-                            let r = api.sign_in(&username, &password);
-                            drop(password);
-                            match r {
-                                Ok(username) => Reply::SignedIn { username },
-                                Err(e) => Reply::Error(e),
+                        Request::SignIn {
+                            username,
+                            password,
+                            remember,
+                        } => match api.sign_in(&username, &password) {
+                            Ok(name) if remember => {
+                                api.keep_credentials(Some((username.clone(), password.clone())));
+                                match store.save(&username, &password) {
+                                    Ok(()) => Reply::SignedIn {
+                                        username: name,
+                                        remembered: true,
+                                    },
+                                    Err(e) => {
+                                        let _ = rep_tx.send(Reply::SignedIn {
+                                            username: name,
+                                            remembered: false,
+                                        });
+                                        Reply::StoreFailed(e)
+                                    }
+                                }
                             }
-                        }
+                            Ok(name) => Reply::SignedIn {
+                                username: name,
+                                remembered: false,
+                            },
+                            Err(e) => Reply::Error(e),
+                        },
+                        Request::SignInSaved => match store.load() {
+                            Ok(Some((username, password))) => {
+                                match api.sign_in(&username, &password) {
+                                    Ok(name) => {
+                                        api.keep_credentials(Some((username, password)));
+                                        Reply::SignedIn {
+                                            username: name,
+                                            remembered: true,
+                                        }
+                                    }
+                                    Err(e) => {
+                                        // A changed password: stop trying it every launch.
+                                        if e == ApiError::BadCredentials {
+                                            let _ = store.delete();
+                                        }
+                                        Reply::Error(e)
+                                    }
+                                }
+                            }
+                            Ok(None) => Reply::NothingSaved,
+                            Err(e) => Reply::StoreFailed(e),
+                        },
                         Request::SignOut => {
                             api.sign_out();
-                            Reply::SignedOut
+                            match store.delete() {
+                                Ok(()) => Reply::SignedOut,
+                                Err(e) => {
+                                    let _ = rep_tx.send(Reply::SignedOut);
+                                    Reply::StoreFailed(e)
+                                }
+                            }
                         }
                         Request::Nodes { path, mode } => match api.nodes(path.as_deref(), mode) {
                             Ok(nodes) => Reply::Nodes { path, nodes },
@@ -147,6 +211,7 @@ impl Drop for Service {
 mod tests {
     use super::*;
     use crate::api::HttpResponse;
+    use crate::credentials::MemoryStore;
     use std::time::{Duration, Instant};
 
     struct Canned;
@@ -181,7 +246,7 @@ mod tests {
 
     #[test]
     fn round_trip_through_worker() {
-        let s = Service::spawn_with(|| Canned);
+        let s = Service::spawn_with(|| Canned, MemoryStore::default());
         s.send(Request::Nodes {
             path: None,
             mode: Mode::Major,
@@ -190,11 +255,13 @@ mod tests {
         s.send(Request::SignIn {
             username: "u".into(),
             password: "p".into(),
+            remember: false,
         });
         assert_eq!(
             wait(&s),
             Reply::SignedIn {
-                username: "u".into()
+                username: "u".into(),
+                remembered: false,
             }
         );
         s.send(Request::Nodes {
@@ -205,10 +272,48 @@ mod tests {
     }
 
     #[test]
+    fn remember_me_saves_signs_in_again_and_forgets() {
+        let store = MemoryStore::default();
+        let s = Service::spawn_with(|| Canned, store.clone());
+        s.send(Request::SignInSaved);
+        assert_eq!(wait(&s), Reply::NothingSaved);
+        s.send(Request::SignIn {
+            username: "u".into(),
+            password: "p".into(),
+            remember: true,
+        });
+        assert!(matches!(
+            wait(&s),
+            Reply::SignedIn {
+                remembered: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            store.load().unwrap(),
+            Some(("u".to_string(), "p".to_string()))
+        );
+        // A new session (the next launch) signs in from the store.
+        let s2 = Service::spawn_with(|| Canned, store.clone());
+        s2.send(Request::SignInSaved);
+        assert!(matches!(
+            wait(&s2),
+            Reply::SignedIn {
+                remembered: true,
+                ..
+            }
+        ));
+        s2.send(Request::SignOut);
+        assert_eq!(wait(&s2), Reply::SignedOut);
+        assert_eq!(store.load().unwrap(), None);
+    }
+
+    #[test]
     fn debug_redacts_password() {
         let r = Request::SignIn {
             username: "u".into(),
             password: "hunter2".into(),
+            remember: true,
         };
         assert!(!format!("{r:?}").contains("hunter2"));
     }

@@ -16,27 +16,34 @@ impl Default for UreqTransport {
     }
 }
 
+/// An HTTPS agent with Numerals' TLS setup. `timeout` covers a whole request; `None` for long
+/// downloads (each read still times out after 30 seconds).
+pub fn agent(timeout: Option<Duration>) -> ureq::Agent {
+    // `ring` avoids the C toolchain that aws-lc-rs needs on every CI platform. It lacks
+    // post-quantum key exchange, which rustls flags as deprecated; classic ECDHE is fine here.
+    #[allow(deprecated)]
+    let crypto = Arc::new(rustls::crypto::ring::default_provider());
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(timeout)
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .user_agent(concat!("Numerals/", env!("CARGO_PKG_VERSION")))
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::Rustls)
+                .root_certs(RootCerts::WebPki)
+                .unversioned_rustls_crypto_provider(crypto)
+                .build(),
+        )
+        .build()
+        .new_agent()
+}
+
 impl UreqTransport {
     pub fn new() -> Self {
-        // `ring` avoids the C toolchain that aws-lc-rs needs on every CI platform. It lacks
-        // post-quantum key exchange, which rustls flags as deprecated; classic ECDHE is fine for
-        // this API.
-        #[allow(deprecated)]
-        let crypto = Arc::new(rustls::crypto::ring::default_provider());
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .user_agent(concat!("Numerals/", env!("CARGO_PKG_VERSION")))
-            .tls_config(
-                TlsConfig::builder()
-                    .provider(TlsProvider::Rustls)
-                    .root_certs(RootCerts::WebPki)
-                    .unversioned_rustls_crypto_provider(crypto)
-                    .build(),
-            )
-            .build()
-            .new_agent();
-        UreqTransport { agent }
+        UreqTransport {
+            agent: agent(Some(Duration::from_secs(20))),
+        }
     }
 
     fn finish(

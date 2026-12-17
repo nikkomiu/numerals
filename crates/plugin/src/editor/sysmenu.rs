@@ -105,7 +105,7 @@ mod imp {
     use objc2::runtime::{NSObject, NSObjectProtocol, Sel};
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
-    use objc2_foundation::NSString;
+    use objc2_foundation::{NSProcessInfo, NSString};
     use raw_window_handle::RawWindowHandle;
 
     define_class!(
@@ -191,6 +191,9 @@ mod imp {
     impl Inner {
         pub fn install(_h: RawWindowHandle, menus: &[Menu]) -> Option<Inner> {
             let mtm = MainThreadMarker::new()?;
+            // The menu bar shows the process name in bold. Outside an app bundle (as when run
+            // from a build folder) that is the lower-case binary name, so give it the app's.
+            NSProcessInfo::processInfo().setProcessName(&NSString::from_str("Numerals"));
             let inner = Inner;
             inner.build(mtm, menus);
             Some(inner)
@@ -269,9 +272,11 @@ mod imp {
                             label,
                             shortcut,
                             enabled,
+                            checked,
                         } => {
                             // An upper-case key equivalent means Shift as well.
                             let key = shortcut
+                                .filter(|s| s.native())
                                 .map(|s| {
                                     if s.shift {
                                         s.key.to_ascii_uppercase().to_string()
@@ -282,6 +287,12 @@ mod imp {
                                 .unwrap_or_default();
                             let x = self.action(mtm, *cmd, label, &key);
                             x.setEnabled(*enabled);
+                            if let Some(on) = checked {
+                                // NSControlStateValueOn is 1, Off is 0.
+                                let state: isize = (*on).into();
+                                // SAFETY: setState: takes an NSControlStateValue (NSInteger).
+                                let () = unsafe { msg_send![&*x, setState: state] };
+                            }
                             m.addItem(&x);
                             last_sep = false;
                         }
@@ -340,6 +351,7 @@ pub(super) mod dbusmenu {
     pub enum PropValue {
         Str(String),
         Bool(bool),
+        Int(i32),
         Shortcut(Vec<Vec<String>>),
     }
 
@@ -348,6 +360,7 @@ pub(super) mod dbusmenu {
             let v = match self {
                 PropValue::Str(s) => Value::from(s.clone()),
                 PropValue::Bool(b) => Value::from(*b),
+                PropValue::Int(i) => Value::from(*i),
                 PropValue::Shortcut(k) => Value::from(k.clone()),
             };
             v.try_into().expect("plain values convert")
@@ -399,17 +412,31 @@ pub(super) mod dbusmenu {
                             label: l,
                             shortcut,
                             enabled,
+                            checked,
                         } => {
                             let mut props =
                                 vec![("label", label(l)), ("enabled", PropValue::Bool(*enabled))];
+                            if let Some(on) = checked {
+                                props.push(("toggle-type", PropValue::Str("checkmark".into())));
+                                props.push(("toggle-state", PropValue::Int((*on).into())));
+                            }
                             if let Some(s) = shortcut {
-                                let mut keys = vec!["Control".to_string()];
+                                let mut keys = Vec::new();
+                                if s.cmd {
+                                    keys.push("Control".to_string());
+                                }
                                 if s.shift {
                                     keys.push("Shift".into());
                                 }
-                                keys.push(match s.key {
-                                    ',' => "comma".into(),
-                                    c => c.to_string(),
+                                if s.alt {
+                                    keys.push("Alt".into());
+                                }
+                                keys.push(match (s.key, s.function_key()) {
+                                    (_, Some(n)) => format!("F{n}"),
+                                    (',', _) => "comma".into(),
+                                    ('+', _) => "plus".into(),
+                                    ('-', _) => "minus".into(),
+                                    (c, _) => c.to_string(),
                                 });
                                 props.push(("shortcut", PropValue::Shortcut(vec![keys])));
                             }
@@ -675,14 +702,31 @@ mod tests {
             key_name: "A minor".into(),
             standalone: true,
             app_menu: false,
+            panels: [true, false, true, true],
+            keys: Vec::new(),
         })
+    }
+
+    #[test]
+    fn panel_items_are_checkmarks() {
+        let t = tree(&menus());
+        let melody = find(&t, MenuCmd::ShowMelody as i32).expect("View has the melody lane");
+        assert!(
+            melody
+                .props
+                .contains(&("toggle-type", PropValue::Str("checkmark".into())))
+        );
+        assert!(melody.props.contains(&("toggle-state", PropValue::Int(1))));
+        let palette = find(&t, MenuCmd::ShowPalette as i32).unwrap();
+        assert!(palette.props.contains(&("toggle-state", PropValue::Int(0))));
     }
 
     #[test]
     fn tree_has_menus_actions_and_no_double_separators() {
         let t = tree(&menus());
         assert_eq!(t.id, ROOT);
-        assert_eq!(t.children.len(), 2);
+        // File, Edit and View.
+        assert_eq!(t.children.len(), 3);
         let file = &t.children[0];
         assert!(matches!(file.props[0], ("label", PropValue::Str(ref s)) if s == "File"));
         assert!(find(&t, MenuCmd::SaveSongAs as i32).is_some());
@@ -702,7 +746,7 @@ mod tests {
         assert_eq!(LayoutItem::SIGNATURE, "(ia{sv}av)");
         let t = tree(&menus());
         let full = layout(&t, -1, &[]);
-        assert_eq!(full.children.len(), 2);
+        assert_eq!(full.children.len(), 3);
         for c in &full.children {
             assert_eq!(c.value_signature(), "(ia{sv}av)");
         }

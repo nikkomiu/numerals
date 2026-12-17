@@ -45,6 +45,8 @@ pub struct LaneOut {
     /// 0..=15.
     pub channel: u8,
     pub audio: bool,
+    /// The lane's sound when a sound pack is loaded.
+    pub sound: numerals_model::Sound,
 }
 
 /// Everything the audio thread needs to play the song.
@@ -111,6 +113,7 @@ impl Snapshot {
             let c = song.lane(l);
             LaneOut {
                 midi_out: c.midi_out,
+                sound: c.sound(),
                 channel: c.channel.clamp(1, 16) - 1,
                 audio: c.audio_preview,
             }

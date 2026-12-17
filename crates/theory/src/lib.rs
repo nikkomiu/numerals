@@ -10,9 +10,11 @@
 //! - [`palette`]: static popular-chord and progression lists.
 //! - [`melody`]: melody notes written by scale degree.
 //! - [`detect`]: naming played notes as a chord in a key.
+//! - [`guitar`]: playable guitar chord shapes and note positions.
 
 pub mod chord;
 pub mod detect;
+pub mod guitar;
 pub mod melody;
 pub mod palette;
 pub mod parse;
@@ -25,7 +27,8 @@ pub use chord::{
 };
 pub use detect::{Detected, detect};
 pub use melody::{
-    MELODY_BASE, degree_of_step, melody_pitch, octave_of_step, step_label, step_of_pitch,
+    MELODY_BASE, degree_of_step, melody_pitch, octave_of_step, step_label, step_name,
+    step_of_pitch, step_spelling,
 };
 pub use parse::{ParseError, parse_chord, parse_progression};
 pub use scale::{Key, Mode};

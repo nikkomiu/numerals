@@ -1,9 +1,18 @@
 //! File menu actions: song files, MIDI files, and plain-text progressions.
 
 use super::NumeralsEditor;
+use super::theme::{border, surface, surface_2, text as text_color, text_muted};
+use super::widgets;
 use numerals_model::{Song, from_json, text, to_json};
 use numerals_sequencer::{ClockSource, midi_file, midi_import};
 use std::path::{Path, PathBuf};
+
+/// An answer to the close prompt.
+enum Close {
+    Save,
+    Discard,
+    Cancel,
+}
 
 pub const SONG_EXT: &str = "numerals";
 
@@ -16,6 +25,9 @@ pub enum FileAction {
     ImportText,
     ExportMidi { all: bool },
     ExportText { all: bool },
+    SavePdf,
+    ExportMusicXml,
+    ExportTheme,
 }
 
 /// The file dialog that is open, if any, and its answer once given.
@@ -66,7 +78,7 @@ pub struct TextDialog {
 }
 
 impl NumeralsEditor {
-    fn export_options(&self, song: &Song) -> midi_file::ExportOptions {
+    pub(super) fn export_options(&self, song: &Song) -> midi_file::ExportOptions {
         let tempo = if song.linked && self.shared.status.source() == ClockSource::Host {
             self.shared.status.tempo()
         } else {
@@ -88,7 +100,7 @@ impl NumeralsEditor {
     }
 
     /// Ask for a file to write. The answer comes back to [`Self::poll_dialogs`].
-    fn save_dialog(
+    pub(super) fn save_dialog(
         &mut self,
         action: FileAction,
         name: String,
@@ -158,7 +170,12 @@ impl NumeralsEditor {
             }
             a
         };
-        let Some((action, Some(path))) = answer else {
+        let Some((action, path)) = answer else {
+            return;
+        };
+        let Some(path) = path else {
+            // Cancelled: a Save dialog opened by the close prompt no longer closes the window.
+            self.close_after_save = false;
             return;
         };
         let song = self.shared.store.song();
@@ -167,6 +184,9 @@ impl NumeralsEditor {
             FileAction::SaveSong => {
                 if self.write_file(&path, to_json(&song).as_bytes(), "Song") {
                     self.set_file_path(Some(path));
+                    if std::mem::take(&mut self.close_after_save) {
+                        self.close_now();
+                    }
                 }
             }
             FileAction::ExportMidi { all } => {
@@ -178,6 +198,14 @@ impl NumeralsEditor {
                 let t = text::to_text(&song, &sections(&song, all));
                 self.write_file(&path, t.as_bytes(), "Progression");
             }
+            FileAction::SavePdf => self.write_score(&song, &path, false),
+            FileAction::ExportMusicXml => self.write_score(&song, &path, true),
+            FileAction::ExportTheme => match crate::look::to_json(&self.prefs.theme) {
+                Ok(json) => {
+                    self.write_file(&path, json.as_bytes(), "Theme");
+                }
+                Err(e) => self.say(format!("Could not export the theme: {e}")),
+            },
             FileAction::ImportMidi { in_key } => self.import_mid_at(&song, &path, in_key),
             FileAction::ImportText => match std::fs::read_to_string(&path) {
                 Ok(t) => {
@@ -249,18 +277,172 @@ impl NumeralsEditor {
             }
             _ => self.save_dialog(
                 FileAction::SaveSong,
-                format!("Untitled.{SONG_EXT}"),
+                format!("{}.{SONG_EXT}", self.file_base("Untitled")),
                 "Numerals song",
                 SONG_EXT,
             ),
         }
     }
 
+    /// A new, empty song as the app starts one.
+    fn blank_song() -> Song {
+        Song {
+            linked: false,
+            ..Song::default()
+        }
+    }
+
+    /// Whether the song differs from the one last saved (or, never saved, from a new song).
+    pub(super) fn unsaved(&self, song: &Song) -> bool {
+        match &self.saved_song {
+            Some(saved) => saved != song,
+            None => *song != Self::blank_song(),
+        }
+    }
+
+    /// Close the window now, whatever is unsaved.
+    fn close_now(&mut self) {
+        // Write the session now: the app may quit before the background writer gets to it.
+        let _ = crate::app::save_session(&self.shared.store.song());
+        super::chrome::hold_close(false, || Box::new(|| {}));
+        self.close_prompt = false;
+        self.win_cmds.push(super::chrome::WinCmd::Close);
+    }
+
+    /// Hold back closing while there are unsaved changes, and ask what to do with them when
+    /// the window is asked to close.
+    pub(super) fn guard_close(&mut self, ctx: &egui::Context, song: &Song) {
+        let repaint = self.repaint.clone();
+        super::chrome::hold_close(self.unsaved(song), move || {
+            Box::new(move || {
+                if let Some(r) = &repaint {
+                    r.request_repaint();
+                }
+            })
+        });
+        if super::chrome::take_close_request() {
+            self.close_prompt = true;
+            // The prompt takes a few frames to appear; pass egui's requests for them on.
+            self.settle_until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            ctx.request_repaint();
+        }
+        if !self.close_prompt {
+            return;
+        }
+        let name = self
+            .file_path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "This song".into());
+        let mut choice = None;
+        let frame = egui::Frame::new()
+            .fill(surface_2())
+            .stroke(egui::Stroke::new(1.0, border()))
+            .corner_radius(egui::CornerRadius::same(12))
+            .shadow(ctx.global_style().visuals.window_shadow);
+        let modal = egui::Modal::new(egui::Id::unique("close_prompt"))
+            .backdrop_color(egui::Color32::TRANSPARENT)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(400.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // Title
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(18, 14))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new("Save changes?")
+                                .strong()
+                                .size(16.0)
+                                .color(text_color()),
+                        );
+                    });
+                rule(ui);
+                // Body
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(18, 16))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new(format!("{name} has changes that are not saved."))
+                                .color(text_color()),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("If you don't save them, they are lost.")
+                                .color(text_muted()),
+                        );
+                    });
+                rule(ui);
+                // Footer
+                egui::Frame::new()
+                    .fill(surface())
+                    .corner_radius(egui::CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: 12,
+                        se: 12,
+                    })
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
+                        ui.horizontal(|ui| {
+                            if widgets::danger_button(ui, "Don't save").clicked() {
+                                choice = Some(Close::Discard);
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if widgets::primary_button(ui, "Save").clicked()
+                                        || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                    {
+                                        choice = Some(Close::Save);
+                                    }
+                                    ui.add_space(8.0);
+                                    if widgets::neutral_button(ui, "Cancel").clicked() {
+                                        choice = Some(Close::Cancel);
+                                    }
+                                },
+                            );
+                        });
+                    });
+            });
+        if modal.should_close() && choice.is_none() {
+            choice = Some(Close::Cancel);
+        }
+        match choice {
+            Some(Close::Save) => {
+                self.close_prompt = false;
+                if self.file_path.is_some() {
+                    self.save_song(song, false);
+                    if !self.unsaved(&self.shared.store.song()) {
+                        self.close_now();
+                    }
+                } else {
+                    self.close_after_save = true;
+                    self.save_song(song, false);
+                }
+            }
+            Some(Close::Discard) => {
+                // Put the saved song back, so the autosaved session does not bring the
+                // discarded changes back on the next start.
+                let saved = self.saved_song.clone().unwrap_or_else(Self::blank_song);
+                self.edit(|s| *s = saved);
+                self.close_now();
+            }
+            Some(Close::Cancel) => self.close_prompt = false,
+            None => {}
+        }
+    }
+
     pub(super) fn export_mid(&mut self, song: &Song, all: bool) {
         let name = if all {
-            "Numerals song.mid".to_string()
+            format!("{}.mid", self.file_base("Numerals song"))
         } else {
-            format!("Numerals {}.mid", song.active().name)
+            format!("{} {}.mid", self.file_base("Numerals"), song.active().name)
         };
         self.save_dialog(FileAction::ExportMidi { all }, name, "MIDI file", "mid");
     }
@@ -313,10 +495,28 @@ impl NumeralsEditor {
         }
     }
 
+    /// A file name to suggest: the song's title, without the characters files can't have.
+    fn file_base(&self, fallback: &str) -> String {
+        let name: String = self
+            .shared
+            .store
+            .song()
+            .info
+            .title
+            .chars()
+            .filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c))
+            .take(80)
+            .collect();
+        match name.trim().trim_start_matches('.') {
+            "" => fallback.to_string(),
+            n => n.to_string(),
+        }
+    }
+
     pub(super) fn export_text(&mut self, all: bool) {
         self.save_dialog(
             FileAction::ExportText { all },
-            "Progression.txt".into(),
+            format!("{}.txt", self.file_base("Progression")),
             "Text",
             "txt",
         );
@@ -340,6 +540,7 @@ impl NumeralsEditor {
         let mut open = true;
         let mut add = None;
         egui::Window::new("Import progression text")
+            .order(egui::Order::Foreground)
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -351,7 +552,7 @@ impl NumeralsEditor {
                         "One chord per bar unless written with :beats. [Name] starts a section; \
                          key: and a meter may follow it.",
                     )
-                    .color(TEXT_MUTED),
+                    .color(text_muted()),
                 );
                 ui.add_space(4.0);
                 ui.add(
@@ -375,7 +576,7 @@ impl NumeralsEditor {
                                     &s.name
                                 };
                                 ui.label(egui::RichText::new(name).strong());
-                                ui.label(egui::RichText::new(s.key.name()).color(TEXT_MUTED));
+                                ui.label(egui::RichText::new(s.key.name()).color(text_muted()));
                                 for (c, _) in s.items.iter().take(24) {
                                     match c {
                                         numerals_model::Content::Chord(c) => {
@@ -388,7 +589,9 @@ impl NumeralsEditor {
                                             );
                                         }
                                         numerals_model::Content::Rest => {
-                                            ui.label(egui::RichText::new("rest").color(TEXT_FAINT));
+                                            ui.label(
+                                                egui::RichText::new("rest").color(text_faint()),
+                                            );
                                         }
                                     }
                                 }
@@ -435,4 +638,11 @@ impl NumeralsEditor {
             ));
         }
     }
+}
+
+/// A hairline across a card.
+fn rule(ui: &mut egui::Ui) {
+    let (r, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, super::theme::border());
 }

@@ -4,7 +4,7 @@
 use super::theme::*;
 use super::widgets::{caption, pill};
 use egui::epaint::Mesh;
-use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Stroke, Vec2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Sense, Stroke, Vec2, vec2};
 use numerals_theory::{Key, Mode};
 use std::f32::consts::{PI, TAU};
 
@@ -63,40 +63,113 @@ pub fn signature(key: &Key) -> String {
 }
 
 /// The picker button and its popup. Returns the new key when one is chosen.
-pub fn key_picker(ui: &mut egui::Ui, key: Key) -> Option<Key> {
-    let text = RichText::new(format!("{}  {}", key.tonic_name(), key.mode.name()))
-        .color(TEXT)
-        .strong();
-    let r = ui
-        .add(egui::Button::new(text).min_size(vec2(150.0, 26.0)))
+pub fn key_picker(
+    ui: &mut egui::Ui,
+    full: egui::Rangef,
+    key: Key,
+    blur: &super::blur::Blur,
+) -> Option<Key> {
+    let r = super::widgets::bar_cell(ui, 150.0, full, egui::Sense::click(), false)
         .on_hover_text("Key: pick on the circle of fifths");
-    // A chevron at the right of the button.
+    ui.painter().text(
+        r.rect.left_center() + vec2(12.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        format!("{}  {}", key.tonic_name(), key.mode.name()),
+        egui::FontId::proportional(14.0),
+        text(),
+    );
+    // A chevron at the right of the cell.
     let c = r.rect.right_center() - vec2(14.0, 0.0);
     super::icons::paint(
         ui.painter(),
         egui::Rect::from_center_size(c, Vec2::splat(12.0)),
         super::icons::Icon::Chevron,
-        TEXT_MUTED,
+        text_muted(),
     );
     let mut picked = None;
+    // Frosted glass, as the inspector is: the popup's own fill is dropped, and the backdrop
+    // blur and a tint are painted under its contents once its size is known.
+    let frame = egui::Frame::popup(&ui.ctx().global_style()).fill(Color32::TRANSPARENT);
+    let margin = frame.inner_margin;
+    let radius = frame.corner_radius;
     egui::Popup::from_toggle_button_response(&r)
+        .align(egui::RectAlign::BOTTOM)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .gap(6.0)
+        .frame(frame)
         .show(|ui| {
+            let painter = ui.painter().clone();
+            let (blur_slot, tint_slot) = (
+                painter.add(egui::Shape::Noop),
+                painter.add(egui::Shape::Noop),
+            );
             ui.set_width(SIZE + 8.0);
-            if let Some(k) = circle(ui, key) {
-                picked = Some(k);
-            }
-            ui.add_space(8.0);
-            caption(ui, "Mode");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
-                for m in Mode::ALL {
-                    if pill(ui, key.mode == m, m.name()).clicked() && m != key.mode {
-                        picked = Some(Key::new(key.tonic, m));
-                    }
+            ui.vertical_centered(|ui| {
+                if let Some(k) = circle(ui, key) {
+                    picked = Some(k);
                 }
             });
+            ui.add_space(8.0);
+            // The modes, in a darker well, each row centred.
+            egui::Frame::new()
+                .fill(bg())
+                .stroke(egui::Stroke::new(1.0, border()))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(8, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.vertical_centered(|ui| caption(ui, "Mode"));
+                    ui.add_space(2.0);
+                    let gap = 4.0;
+                    let width = ui.available_width();
+                    let font = egui::FontId::proportional(13.0);
+                    let pill_w = |ui: &egui::Ui, m: Mode| {
+                        ui.painter()
+                            .layout_no_wrap(m.name().into(), font.clone(), text())
+                            .size()
+                            .x
+                            + 22.0
+                    };
+                    let mut rows: Vec<(Vec<Mode>, f32)> = vec![(Vec::new(), 0.0)];
+                    for m in Mode::ALL {
+                        let w = pill_w(ui, m);
+                        let (row, rw) = rows.last_mut().unwrap();
+                        let next = if row.is_empty() { w } else { *rw + gap + w };
+                        if next > width && !row.is_empty() {
+                            rows.push((vec![m], w));
+                        } else {
+                            row.push(m);
+                            *rw = next;
+                        }
+                    }
+                    for (row, rw) in rows {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(gap, 6.0);
+                            ui.add_space(((width - rw) / 2.0).max(0.0));
+                            for m in row {
+                                if pill(ui, key.mode == m, m.name()).clicked() && m != key.mode {
+                                    picked = Some(Key::new(key.tonic, m));
+                                }
+                            }
+                        });
+                    }
+                });
+            let area = ui.min_rect().expand2(vec2(
+                f32::from(margin.left + margin.right) / 2.0,
+                f32::from(margin.top + margin.bottom) / 2.0,
+            ));
+            let works = blur.works();
+            if works {
+                painter.set(blur_slot, blur.shape(area, 1.0));
+            }
+            painter.set(
+                tint_slot,
+                egui::Shape::rect_filled(
+                    area,
+                    radius,
+                    with_alpha(bg(), if works { inspector_alpha() } else { 250 }),
+                ),
+            );
         });
     picked
 }
@@ -147,15 +220,15 @@ fn circle(ui: &mut egui::Ui, key: Key) -> Option<Key> {
             let selected = i == sel_i && inner == sel_inner;
             let relative = i == sel_i && inner != sel_inner;
             let fill = if selected {
-                PRIMARY
+                primary()
             } else if hovered == Some((i, inner)) {
-                PURPLE[6]
+                purple(6)
             } else if relative {
-                PURPLE[7]
+                purple(7)
             } else if inner {
-                BG
+                bg()
             } else {
-                SURFACE_3
+                surface_3()
             };
             let (r0, r1) = if inner {
                 (R_IN, R_MID - 2.0)
@@ -178,40 +251,44 @@ fn circle(ui: &mut egui::Ui, key: Key) -> Option<Key> {
             Align2::CENTER_CENTER,
             major,
             FontId::proportional(15.0),
-            if on(false) { Color32::WHITE } else { TEXT },
+            if on(false) { Color32::WHITE } else { text() },
         );
         p.text(
             c + dir * (R_IN + R_MID) / 2.0,
             Align2::CENTER_CENTER,
             minor,
             FontId::proportional(12.0),
-            if on(true) { Color32::WHITE } else { TEXT_MUTED },
+            if on(true) {
+                Color32::WHITE
+            } else {
+                text_muted()
+            },
         );
     }
 
     // The middle: the key, its mode, and its signature.
-    p.circle_filled(c, R_IN - 6.0, SURFACE);
-    p.circle_stroke(c, R_IN - 6.0, Stroke::new(1.0, BORDER));
+    p.circle_filled(c, R_IN - 6.0, surface());
+    p.circle_stroke(c, R_IN - 6.0, Stroke::new(1.0, border()));
     p.text(
         c - vec2(0.0, 12.0),
         Align2::CENTER_CENTER,
         key.tonic_name(),
         FontId::proportional(24.0),
-        TEXT,
+        text(),
     );
     p.text(
         c + vec2(0.0, 10.0),
         Align2::CENTER_CENTER,
         key.mode.name(),
         FontId::proportional(11.0),
-        PURPLE[2],
+        purple(2),
     );
     p.text(
         c + vec2(0.0, 25.0),
         Align2::CENTER_CENTER,
         signature(&key),
         FontId::proportional(9.5),
-        TEXT_FAINT,
+        text_faint(),
     );
 
     if let Some((i, inner)) = hovered {

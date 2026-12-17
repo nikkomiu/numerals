@@ -269,6 +269,15 @@ fn unique_name(song: &Song, base: &str) -> String {
 /// Write sections as text.
 pub fn to_text(song: &Song, sections: &[usize]) -> String {
     let mut out = String::from("# Numerals progression\n");
+    // Comments, so the text still reads back.
+    for (name, value) in song.info.lines() {
+        for (i, line) in value.lines().enumerate() {
+            let _ = match i {
+                0 => writeln!(out, "# {name}: {line}"),
+                _ => writeln!(out, "#   {line}"),
+            };
+        }
+    }
     for &i in sections {
         let Some(s) = song.sections.get(i) else {
             continue;
@@ -329,6 +338,19 @@ fn len_token(name: &str, ticks: u32, bar: u32) -> String {
 mod tests {
     use super::*;
     use numerals_theory::{build, palette};
+
+    #[test]
+    fn details_are_comments_that_read_back() {
+        let mut song = Song::default();
+        song.info.title = "Lift".into();
+        song.info.subtitle = "Two\nlines".into();
+        let t = to_text(&song, &[0]);
+        assert!(t.contains("# Title: Lift\n# Subtitle: Two\n#   lines\n"));
+        assert_eq!(
+            parse_text(&t, Key::default(), 4).map(|s| s.len()),
+            Err(TextError::Empty)
+        );
+    }
 
     #[test]
     fn keys() {

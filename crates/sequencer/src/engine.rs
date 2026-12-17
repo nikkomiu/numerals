@@ -67,6 +67,33 @@ pub struct BlockInfo {
     pub velocity: f32,
     /// The editor's own play button, used when unlinked.
     pub preview_playing: bool,
+    /// Play this section (by index) instead of the one open in the editor. An index past the
+    /// last section is ignored.
+    pub section: Option<usize>,
+    /// Shift every section's start on the host timeline later by this many host bars...
+    pub start_bars: u32,
+    /// ...and this many host beats. Only used when following the host's transport.
+    pub start_beats: u32,
+    /// Silence a lane (chords, bass, melody): its notes stop and none start.
+    pub muted: [bool; LANES],
+}
+
+impl Default for BlockInfo {
+    fn default() -> Self {
+        BlockInfo {
+            frames: 0,
+            sample_rate: 48_000.0,
+            chord_octave: 0,
+            bass_octave: 0,
+            melody_octave: 0,
+            velocity: 80.0 / 127.0,
+            preview_playing: false,
+            section: None,
+            start_bars: 0,
+            start_beats: 0,
+            muted: [false; LANES],
+        }
+    }
 }
 
 /// Where the clock came from this block.
@@ -132,6 +159,8 @@ pub struct Sequencer {
     last_end: Option<f64>,
     last_version: Option<u64>,
     last_active: usize,
+    last_offset: (u32, u32),
+    last_muted: [bool; LANES],
     last_source: ClockSource,
     internal_beat: f64,
     internal_running: bool,
@@ -175,6 +204,8 @@ impl Sequencer {
             last_end: None,
             last_version: None,
             last_active: 0,
+            last_offset: (0, 0),
+            last_muted: [false; LANES],
             last_source: ClockSource::Host,
             internal_beat: 0.0,
             internal_running: false,
@@ -266,16 +297,37 @@ impl Sequencer {
         };
         self.last_tempo = tempo;
 
-        // 2. Song, section, or link changes flush every sequenced note.
-        let changed = self.last_version != Some(snap.version)
-            || self.last_active != snap.active
-            || self.last_source != source;
+        // The section that plays: the automated one, or the one open in the editor.
+        let active = info
+            .section
+            .filter(|&i| i < snap.sections.len())
+            .unwrap_or(snap.active);
+        let offset = (info.start_bars, info.start_beats);
+        // Lanes that are muted play nothing; a lane just muted lets go of its notes.
+        let mut lanes = snap.lanes;
+        for (i, lane) in lanes.iter_mut().enumerate() {
+            if info.muted[i] {
+                lane.midi_out = false;
+                lane.audio = false;
+                if !self.last_muted[i] {
+                    self.flush_lane(0, Lane::ALL[i]);
+                }
+            }
+        }
+        self.last_muted = info.muted;
+
+        // 2. Song, section, or link changes flush every sequenced note. Moving to another
+        //    section or start (as automation does) also picks up what sustains there.
+        let moved = self.last_active != active || self.last_offset != offset;
+        let changed =
+            self.last_version != Some(snap.version) || moved || self.last_source != source;
         if changed {
             self.flush(0, |s| s.sequenced());
             self.last_end = None;
         }
         self.last_version = Some(snap.version);
-        self.last_active = snap.active;
+        self.last_active = active;
+        self.last_offset = offset;
         self.last_source = source;
 
         // 3. Auditions at frame 0.
@@ -287,16 +339,11 @@ impl Sequencer {
         if let Some((what, beats)) = self.pending_audition.take() {
             match what {
                 Audition::Chord(voicing) => {
-                    self.start_notes(0, &voicing, Source::Audition, &snap.lanes, info)
+                    self.start_notes(0, &voicing, Source::Audition, &lanes, info)
                 }
-                Audition::Note(key) => self.start_melody_note(
-                    0,
-                    key,
-                    info.velocity,
-                    Source::Audition,
-                    &snap.lanes,
-                    info,
-                ),
+                Audition::Note(key) => {
+                    self.start_melody_note(0, key, info.velocity, Source::Audition, &lanes, info)
+                }
             }
             self.audition_frames_left =
                 beats.map(|b| (b.max(0.0) * 60.0 / tempo * sr).round() as u64);
@@ -318,7 +365,7 @@ impl Sequencer {
             let frame = frame.min(frames - 1);
             self.flush(frame, |s| s == Source::Input(key));
             if on && snap.echo_input {
-                let lane = snap.lanes[Lane::Melody.index()];
+                let lane = lanes[Lane::Melody.index()];
                 if lane.midi_out || lane.audio {
                     self.note_on(frame, Lane::Melody, lane, key, Source::Input(key), vel);
                 }
@@ -359,7 +406,7 @@ impl Sequencer {
         //    one ended, so event boundaries are never missed or played twice.
         let beats_per_frame = tempo / 60.0 / sr;
         let tolerance = beats_per_frame * 2.0 + EPS;
-        let mut chase = false;
+        let mut chase = moved;
         let b0 = match self.last_end {
             Some(e) if (pos - e).abs() <= tolerance => {
                 if self.wrap_pending {
@@ -377,15 +424,22 @@ impl Sequencer {
         self.wrap_pending = false;
         let b1 = b0 + frames as f64 * beats_per_frame;
 
-        if let Some(sec) = snap.active_section() {
+        if let Some(sec) = snap.sections.get(active) {
             let hs = match source {
-                ClockSource::Host => sec.host_start.to_quarters(bar_q, beat_q),
+                ClockSource::Host => {
+                    sec.host_start.to_quarters(bar_q, beat_q)
+                        + info.start_bars as f64 * bar_q
+                        + info.start_beats as f64 * beat_q
+                }
                 _ => 0.0,
             };
-            status.section_beat = section_position(sec, b0 - hs);
+            // The editor shows its own section; a position in another one means nothing there.
+            if active == snap.active {
+                status.section_beat = section_position(sec, b0 - hs);
+            }
             self.run_range(
                 sec,
-                &snap.lanes,
+                &lanes,
                 info,
                 hs,
                 b0,
@@ -642,6 +696,17 @@ impl Sequencer {
             midi: s.midi,
             audio: s.audio,
         });
+    }
+
+    fn flush_lane(&mut self, frame: u32, lane: Lane) {
+        for i in 0..MAX_SOUNDING {
+            if let Some(s) = self.sounding[i]
+                && s.lane == lane
+            {
+                self.push_off(frame, s);
+                self.sounding[i] = None;
+            }
+        }
     }
 
     fn flush(&mut self, frame: u32, which: impl Fn(Source) -> bool) {

@@ -15,7 +15,14 @@ key, meter and length. The section bar sits above the chord staff.
   <kbd>Shift</kbd>+<kbd>Page Down</kbd> step through them from the staff.
 - **Rename** a section by double-clicking its pill. Press <kbd>Enter</kbd> or click anywhere
   else to keep the name, or <kbd>Escape</kbd> to cancel.
+- **Reorder** sections by dragging a pill left or right. A line shows where it will land.
 - **Add** a section with **+**, and **remove** the open one with **−**. Removing can be undone.
+
+With more than four sections, the pills become a dropdown showing the open section and its
+number. Press it and drag to a section, then let go to open it, or click to open the list and
+click one. The list opens with the open section over the button. While the list is open, drag
+a section up or down to reorder it (letting go outside the list cancels), and double-click one
+to rename it.
 - **Length** sets how many bars the section has, from 1 to 256.
 
 ## Key, meter and play mode

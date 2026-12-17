@@ -21,7 +21,21 @@ pub fn export(song: &Song, sections: &[usize], opts: &ExportOptions) -> Vec<u8> 
 
     // Conductor track: name, tempo, and a time signature at each section start.
     let mut conductor: Vec<(u32, Vec<u8>)> = Vec::new();
-    conductor.push((0, meta(0x03, b"Numerals")));
+    let info = &song.info;
+    // The copyright notice comes first in the first track.
+    if !info.copyright.trim().is_empty() {
+        conductor.push((0, meta(0x02, info.copyright.trim().as_bytes())));
+    }
+    let title = match info.title.trim() {
+        "" => "Numerals",
+        t => t,
+    };
+    conductor.push((0, meta(0x03, title.as_bytes())));
+    for (name, value) in info.lines() {
+        if !matches!(name, "Title" | "Copyright") {
+            conductor.push((0, meta(0x01, format!("{name}: {value}").as_bytes())));
+        }
+    }
     let usec_per_quarter = (60_000_000.0 / opts.tempo_bpm.clamp(1.0, 1000.0)).round() as u32;
     conductor.push((0, meta(0x51, &usec_per_quarter.to_be_bytes()[1..])));
 

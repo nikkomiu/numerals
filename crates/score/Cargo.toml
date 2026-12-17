@@ -1,0 +1,15 @@
+[package]
+name = "numerals-score"
+description = "Sheet music for Numerals songs: PDF printing and MusicXML export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+numerals-model.workspace = true
+numerals-theory.workspace = true
+flate2 = "1"
+skrifa = "0.44"
+# Already in the tree through egui; draws the print preview.
+vello_cpu = { version = "0.2.0", default-features = false, features = ["std", "u8_pipeline"] }

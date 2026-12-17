@@ -4,13 +4,26 @@ title: The inspector
 
 # The inspector
 
-The inspector on the right shows the selected chord and every way to change it. Changes apply to
+The inspector on the right has tabs along its top: **Chord** shows the selected chord and every
+way to change it, **Song** holds the details of the whole song, **Outputs** sets where each lane
+goes (see [Outputs](outputs.md)) and, in the app, **Mixer** sets the preview levels. When the
+inspector is too narrow for the names, the tabs show icons; hover one to see its name. It sits on
+the right of the main area, and you can drag its left edge to resize it. On the Chord tab, changes apply to
 every selected chord at once, so you can, say, select a whole section and make it all sevenths.
 Press <kbd>P</kbd> or use its button at the top right to show or hide it.
 
 ![The inspector](/img/screenshots/inspector.png)
 
-## Chord
+## Song tab
+
+**Title**, **Subtitle**, **Author**, **Arranger**, **Genre** and **Copyright** are all
+optional. They are saved with the song, and each visit to a field is one undo step. Below them
+are the tempo, the number of sections and bars, and how long the song runs.
+
+The details go into [printed sheet music](printing.md) and [exports](files.md). The title is
+also the file name Numerals suggests when you save or export.
+
+## Chord tab
 
 The numeral, the chord's name in the current key, its notes, and where it sits (key and beat).
 

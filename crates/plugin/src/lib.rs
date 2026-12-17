@@ -17,8 +17,14 @@ use std::sync::atomic::Ordering;
 pub mod app;
 mod editor;
 pub mod fonts;
+pub mod library;
+pub mod look;
+pub mod midi_profile;
+pub mod packs;
 pub mod prefs;
 mod shared;
+pub mod shortcuts;
+mod soundfont;
 mod synth;
 
 use shared::{
@@ -40,6 +46,29 @@ pub struct NumeralsParams {
     #[id = "preview_vol"]
     pub preview_volume: FloatParam,
 
+    /// Which section plays: 0 follows the section open in the editor, 1 and up pick one.
+    #[id = "section"]
+    pub section: IntParam,
+    /// Where the song starts on the host timeline, added to each section's own start.
+    #[id = "start_bars"]
+    pub start_bars: IntParam,
+    #[id = "start_beats"]
+    pub start_beats: IntParam,
+    /// Preview level of each lane, on top of the mixer's own level.
+    #[id = "chord_lvl"]
+    pub chord_level: FloatParam,
+    #[id = "bass_lvl"]
+    pub bass_level: FloatParam,
+    #[id = "melody_lvl"]
+    pub melody_level: FloatParam,
+    /// A muted lane plays nothing, on MIDI or in the preview.
+    #[id = "chord_mute"]
+    pub chord_mute: BoolParam,
+    #[id = "bass_mute"]
+    pub bass_mute: BoolParam,
+    #[id = "melody_mute"]
+    pub melody_mute: BoolParam,
+
     /// The song, stored in the host project as versioned JSON.
     #[persist = "song"]
     pub song: SongState,
@@ -47,6 +76,23 @@ pub struct NumeralsParams {
     /// Which panels are shown, saved with the host project.
     #[persist = "ui"]
     pub ui: prefs::PrefsState,
+}
+
+/// A lane level: 0 dB is the mixer's own level, down to silence at -60 dB.
+fn lane_level(name: &str) -> FloatParam {
+    FloatParam::new(
+        name,
+        1.0,
+        FloatRange::Skewed {
+            min: util::db_to_gain(-60.0),
+            max: util::db_to_gain(0.0),
+            factor: FloatRange::gain_skew_factor(-60.0, 0.0),
+        },
+    )
+    .with_smoother(SmoothingStyle::Logarithmic(30.0))
+    .with_unit(" dB")
+    .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
+    .with_string_to_value(formatters::s2v_f32_gain_to_db())
 }
 
 impl NumeralsParams {
@@ -69,6 +115,35 @@ impl NumeralsParams {
             .with_unit(" dB")
             .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
+            section: IntParam::new("Section", 0, IntRange::Linear { min: 0, max: 64 })
+                .with_value_to_string(Arc::new(|v| match v {
+                    0 => "Editor".to_string(),
+                    n => format!("Section {n}"),
+                }))
+                .with_string_to_value(Arc::new(|s| {
+                    let s = s.trim().to_lowercase();
+                    if s == "editor" {
+                        Some(0)
+                    } else {
+                        s.trim_start_matches("section").trim().parse().ok()
+                    }
+                })),
+            start_bars: IntParam::new(
+                "Start offset (bars)",
+                0,
+                IntRange::Linear { min: 0, max: 255 },
+            ),
+            start_beats: IntParam::new(
+                "Start offset (beats)",
+                0,
+                IntRange::Linear { min: 0, max: 11 },
+            ),
+            chord_level: lane_level("Chords level"),
+            bass_level: lane_level("Bass level"),
+            melody_level: lane_level("Melody level"),
+            chord_mute: BoolParam::new("Chords mute", false),
+            bass_mute: BoolParam::new("Bass mute", false),
+            melody_mute: BoolParam::new("Melody mute", false),
             song: SongState(store),
             ui: prefs::PrefsState(prefs),
         }
@@ -91,9 +166,12 @@ pub struct Numerals {
     input_events: [(u32, bool, u8, f32); MAX_INPUT_EVENTS],
     sequencer: Sequencer,
     synth: PreviewSynth,
+    /// Lanes that use a sound-pack instrument play here instead of `synth`.
+    pack: soundfont::PackPlayer,
     sample_rate: f32,
-    /// Events for the preview synth this block: (frame, on, key, channel, note id, velocity).
-    audio_events: [(u32, bool, u8, u8, i32, f32); MAX_AUDIO_EVENTS],
+    /// Events for the preview synth this block: (frame, on, lane, key, channel, note id,
+    /// velocity).
+    audio_events: [(u32, bool, usize, u8, u8, i32, f32); MAX_AUDIO_EVENTS],
     last_status: numerals_sequencer::Status,
 
     editor: Option<editor::NumeralsEditor>,
@@ -105,6 +183,9 @@ impl Default for Numerals {
         let (audition_tx, audition_rx) = rtrb::RingBuffer::new(AUDITION_QUEUE);
         let (input_tx, input_rx) = rtrb::RingBuffer::new(INPUT_QUEUE);
         let prefs = Arc::new(prefs::PrefsStore::default());
+        // The settings file is shared with the standalone app. A project the host restores
+        // replaces these with the ones it saved.
+        prefs.set(app::saved_prefs());
         let shared = Arc::new(Shared {
             store: store.clone(),
             status: Status::default(),
@@ -115,6 +196,8 @@ impl Default for Numerals {
             input_rx: parking_lot::Mutex::new(input_rx),
             prefs: prefs.clone(),
             standalone: Default::default(),
+            sample_rate: Default::default(),
+            sound_slot: Default::default(),
         });
         let params = Arc::new(NumeralsParams::new(store, prefs));
         let editor_state = editor::default_state();
@@ -131,8 +214,9 @@ impl Default for Numerals {
             input_events: [(0, false, 0, 0.0); MAX_INPUT_EVENTS],
             sequencer: Sequencer::new(),
             synth: PreviewSynth::new(48_000.0),
+            pack: Default::default(),
             sample_rate: 48_000.0,
-            audio_events: [(0, false, 0, 0, 0, 0.0); MAX_AUDIO_EVENTS],
+            audio_events: [(0, false, 0, 0, 0, 0, 0.0); MAX_AUDIO_EVENTS],
             last_status: Default::default(),
             editor,
         }
@@ -181,11 +265,18 @@ impl Plugin for Numerals {
         }
         self.sample_rate = buffer_config.sample_rate;
         self.synth.set_sample_rate(buffer_config.sample_rate);
+        self.pack
+            .prepare(buffer_config.max_buffer_size.max(64) as usize);
+        // The editor rebuilds the pack's synthesizer for this rate.
+        self.shared
+            .sample_rate
+            .store(buffer_config.sample_rate.round() as u32, Ordering::Relaxed);
         true
     }
 
     fn reset(&mut self) {
         self.synth.reset();
+        self.pack.reset();
         self.sequencer = Sequencer::new();
     }
 
@@ -253,6 +344,15 @@ impl Plugin for Numerals {
             melody_octave: self.params.melody_octave.value() as i8,
             velocity: self.params.velocity.value() as f32 / 127.0,
             preview_playing: self.shared.preview_playing.load(Ordering::Relaxed),
+            // 0 follows the editor; 1 and up are section numbers.
+            section: (self.params.section.value() as usize).checked_sub(1),
+            start_bars: self.params.start_bars.value() as u32,
+            start_beats: self.params.start_beats.value() as u32,
+            muted: [
+                self.params.chord_mute.value(),
+                self.params.bass_mute.value(),
+                self.params.melody_mute.value(),
+            ],
         };
 
         let audio_events = &mut self.audio_events;
@@ -264,14 +364,30 @@ impl Plugin for Numerals {
                     send_note(context, &e);
                 }
                 if e.audio && n_audio < MAX_AUDIO_EVENTS {
-                    audio_events[n_audio] =
-                        (e.frame, e.on, e.key, e.channel, e.note_id, e.velocity);
+                    audio_events[n_audio] = (
+                        e.frame,
+                        e.on,
+                        e.lane.index(),
+                        e.key,
+                        e.channel,
+                        e.note_id,
+                        e.velocity,
+                    );
                     n_audio += 1;
                 }
             });
 
-        // Render the preview synth, split at each event.
+        // Render the preview synth and the sound pack, split at each event.
         let gain = self.params.preview_volume.smoothed.next_step(frames);
+        let mut lane_gains = self.shared.prefs.levels.get();
+        lane_gains[0] *= self.params.chord_level.smoothed.next_step(frames);
+        lane_gains[1] *= self.params.bass_level.smoothed.next_step(frames);
+        lane_gains[2] *= self.params.melody_level.smoothed.next_step(frames);
+        self.pack.poll(&self.shared.sound_slot);
+        let sounds: [numerals_model::Sound; numerals_model::LANES] =
+            std::array::from_fn(|i| snap.lanes[i].sound);
+        let lane_pans = self.shared.prefs.pans.get();
+        self.pack.sync(sounds, lane_gains, lane_pans);
         let channels = buffer.as_slice();
         for ch in channels.iter_mut() {
             ch.fill(0.0);
@@ -280,17 +396,34 @@ impl Plugin for Numerals {
             let (l, r) = channels.split_at_mut(1);
             let (left, right) = (&mut *l[0], &mut *r[0]);
             let mut pos = 0usize;
-            for &(frame, on, key, channel, id, vel) in &self.audio_events[..n_audio] {
+            for &(frame, on, lane, key, channel, id, vel) in &self.audio_events[..n_audio] {
                 let f = (frame as usize).min(frames as usize);
-                self.synth.render(left, right, pos, f, gain);
+                self.synth
+                    .render(left, right, pos, f, gain, lane_gains, lane_pans);
+                self.pack.render(left, right, pos, f, gain);
                 pos = f;
                 if on {
-                    self.synth.note_on(key, channel, id, vel);
+                    if self.pack.plays(sounds[lane]) {
+                        self.pack.note_on(lane, key, vel);
+                    } else {
+                        self.synth.note_on(lane, key, channel, id, vel);
+                    }
                 } else {
+                    // Both, in case the lane's sound changed while the note held.
                     self.synth.note_off(key, channel, id);
+                    self.pack.note_off(lane, key);
                 }
             }
-            self.synth.render(left, right, pos, frames as usize, gain);
+            self.synth.render(
+                left,
+                right,
+                pos,
+                frames as usize,
+                gain,
+                lane_gains,
+                lane_pans,
+            );
+            self.pack.render(left, right, pos, frames as usize, gain);
         }
 
         // Input notes for the editor, placed in the active section.
@@ -334,6 +467,7 @@ impl Plugin for Numerals {
         // clean.
         self.sequencer = Sequencer::new();
         self.synth.reset();
+        self.pack.reset();
         self.shared.held.clear();
     }
 }

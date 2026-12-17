@@ -3,12 +3,12 @@
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{
-    self, caption, card, chord_chip, icon_button, icon_button_ex, icon_toggle, pill, segmented,
-    switch, vsep, window_button,
+    self, caption, card, chord_chip, icon_button, icon_toggle, pill, segmented, vsep, window_button,
 };
 use super::{NumeralsEditor, PaletteTab};
+use crate::prefs::Audition;
 use egui::{RichText, vec2};
-use nice_plug_egui::widgets::ParamSlider;
+use nice_plug::prelude::Param;
 use numerals_model::{Lane, MAX_TEMPO, METERS, MIN_TEMPO, PlayMode, Song};
 use numerals_sequencer::ClockSource;
 use numerals_theory::{
@@ -17,10 +17,475 @@ use numerals_theory::{
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+/// Width of a progression card's contents; every card is the same width.
+const CARD_W: f32 = 230.0;
+const CHIP_H: f32 = 28.0;
+const CHIP_MIN_W: f32 = 40.0;
+const CHIP_GAP: f32 = 3.0;
+
+/// How a progression of `n` chords splits into lines on a card: (chords per line, lines). Lines
+/// hold as even a share as they can.
+fn chip_lines(n: usize) -> (usize, usize) {
+    let fit = (((CARD_W + CHIP_GAP) / (CHIP_MIN_W + CHIP_GAP)).floor() as usize).max(1);
+    let lines = n.div_ceil(fit).max(1);
+    (n.div_ceil(lines).max(1), lines)
+}
+
+/// What a progression card can do, from a click (insert) or its right-click menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CardAction {
+    Insert,
+    ToSong,
+    ToLibrary,
+    Delete,
+}
+
+impl CardAction {
+    fn label(self) -> &'static str {
+        match self {
+            CardAction::Insert => "Insert, one chord per bar",
+            CardAction::ToSong => "Add to this song",
+            CardAction::ToLibrary => "Save to my progressions",
+            CardAction::Delete => "Delete",
+        }
+    }
+}
+
+/// Progressions as cards of one width, in as many columns as fit. Long ones wrap onto more
+/// lines, the chords spread evenly. A click inserts; right-click offers `menu`. Returns the
+/// card and what was asked of it.
+fn progression_cards(
+    ui: &mut egui::Ui,
+    key: &Key,
+    all: &[(String, Vec<numerals_theory::Chord>)],
+    menu: &[CardAction],
+    salt: &str,
+) -> Option<(usize, CardAction)> {
+    let gap = 10.0;
+    let outer = CARD_W + 22.0;
+    let per_row = ((ui.available_width() + gap) / (outer + gap))
+        .floor()
+        .max(1.0) as usize;
+    let mut picked = None;
+    for (r, row) in all.chunks(per_row).enumerate() {
+        let lines = row
+            .iter()
+            .map(|(_, c)| chip_lines(c.len()).1)
+            .max()
+            .unwrap_or(1);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (j, (name, chords)) in row.iter().enumerate() {
+                let idx = r * per_row + j;
+                let shown = ui.scope(|ui| {
+                    card(ui, |ui| {
+                        ui.set_width(CARD_W);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(name).strong().color(text()));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if icon_button(ui, Icon::Plus, CardAction::Insert.label())
+                                        .clicked()
+                                    {
+                                        picked = Some((idx, CardAction::Insert));
+                                    }
+                                },
+                            );
+                        });
+                        if chords.is_empty() {
+                            ui.label(
+                                RichText::new("Can't read these chords")
+                                    .small()
+                                    .color(ui.visuals().error_fg_color),
+                            );
+                            return;
+                        }
+                        let (per, _) = chip_lines(chords.len());
+                        let w = (CARD_W - CHIP_GAP * (per - 1) as f32) / per as f32;
+                        ui.spacing_mut().item_spacing = vec2(CHIP_GAP, CHIP_GAP);
+                        for line in chords.chunks(per) {
+                            ui.horizontal(|ui| {
+                                for c in line {
+                                    let t = label(key, c).unwrap_or_default();
+                                    let r =
+                                        chord_chip(ui, &t, "", c.degree, vec2(w, CHIP_H), false);
+                                    if r.hovered() {
+                                        super::keyboard::hover_palette(ui.ctx(), *c);
+                                    }
+                                    if r.clicked() {
+                                        picked = Some((idx, CardAction::Insert));
+                                    }
+                                }
+                            });
+                        }
+                        // Cards in a row share a height.
+                        let mine = chip_lines(chords.len()).1;
+                        if mine < lines {
+                            ui.add_space((CHIP_H + CHIP_GAP) * (lines - mine) as f32);
+                        }
+                    });
+                });
+                if menu.len() > 1 {
+                    let resp = ui.interact(
+                        shown.response.rect,
+                        egui::Id::unique(("progression_card", salt, idx)),
+                        egui::Sense::click(),
+                    );
+                    resp.context_menu(|ui| {
+                        for a in menu {
+                            if ui.button(a.label()).clicked() {
+                                picked = Some((idx, *a));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
+    picked
+}
+
+/// The new-progression form under the Progressions tab's toolbar.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ProgressionForm {
+    name: String,
+    chords: String,
+    /// Save with this song instead of in the user's own list.
+    to_song: bool,
+}
+
+impl NumeralsEditor {
+    fn progressions_tab(&mut self, ui: &mut egui::Ui, song: &Song) {
+        let key = song.active().key;
+        let bar = song.active().ticks_per_bar();
+        let parse = |list: &[numerals_model::CustomProgression]| -> Vec<_> {
+            list.iter()
+                .map(|p| {
+                    let chords = parse_progression(&key, &p.chords).unwrap_or_default();
+                    (p.name.clone(), chords)
+                })
+                .collect()
+        };
+        ui.horizontal(|ui| {
+            if self.prog_form.is_none()
+                && widgets::ghost_button(ui, "+  New progression")
+                    .on_hover_text("Save a progression of your own, for this song or every song")
+                    .clicked()
+            {
+                self.prog_form = Some(ProgressionForm::default());
+            }
+            ui.label(
+                RichText::new("Right-click a progression for more. Edit yours in Settings.")
+                    .small()
+                    .color(text_faint()),
+            );
+        });
+        ui.add_space(8.0);
+        if let Some(form) = &mut self.prog_form {
+            let mut done = None;
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.name)
+                            .hint_text("Name")
+                            .desired_width(150.0),
+                    );
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut form.chords)
+                            .hint_text("I V vi IV")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(220.0),
+                    );
+                    let parsed = parse_progression(&key, &form.chords);
+                    let ok = matches!(&parsed, Ok(c) if !c.is_empty());
+                    segmented(
+                        ui,
+                        &mut form.to_song,
+                        &[(false, "My progressions"), (true, "This song")],
+                    );
+                    let save = ui.add_enabled(ok, egui::Button::new("Save"));
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ok && (save.clicked() || enter) {
+                        done = Some(true);
+                    }
+                    if widgets::ghost_button(ui, "Cancel").clicked() {
+                        done = Some(false);
+                    }
+                });
+                if let Err(e) = parse_progression(&key, &form.chords)
+                    && !form.chords.trim().is_empty()
+                {
+                    ui.label(
+                        RichText::new(e.to_string())
+                            .small()
+                            .color(ui.visuals().error_fg_color),
+                    );
+                }
+            });
+            ui.add_space(10.0);
+            match done {
+                Some(true) => {
+                    let form = self.prog_form.take().unwrap_or_default();
+                    let chords = form.chords.trim().to_string();
+                    let name = match form.name.trim() {
+                        "" => chords.clone(),
+                        n => n.to_string(),
+                    };
+                    let p = numerals_model::CustomProgression { name, chords };
+                    if form.to_song {
+                        self.edit(|song| song.progressions.push(p));
+                    } else {
+                        self.library.push(p);
+                        self.save_library();
+                    }
+                }
+                Some(false) => self.prog_form = None,
+                None => {}
+            }
+        }
+
+        use CardAction::*;
+        let mine = parse(&self.library);
+        if !mine.is_empty() {
+            caption(ui, "My progressions");
+            ui.add_space(4.0);
+            if let Some((i, a)) =
+                progression_cards(ui, &key, &mine, &[Insert, ToSong, Delete], "mine")
+            {
+                match a {
+                    Insert => self.insert_many(&mine[i].1, bar),
+                    ToSong => {
+                        let p = self.library[i].clone();
+                        self.edit(|song| song.progressions.push(p));
+                    }
+                    Delete => {
+                        self.library.remove(i);
+                        self.save_library();
+                    }
+                    ToLibrary => {}
+                }
+            }
+        }
+        let in_song = parse(&song.progressions);
+        if !in_song.is_empty() {
+            caption(ui, "In this song");
+            ui.add_space(4.0);
+            if let Some((i, a)) =
+                progression_cards(ui, &key, &in_song, &[Insert, ToLibrary, Delete], "song")
+            {
+                match a {
+                    Insert => self.insert_many(&in_song[i].1, bar),
+                    ToLibrary => {
+                        self.library.push(song.progressions[i].clone());
+                        self.save_library();
+                    }
+                    Delete => self.edit(|song| {
+                        if i < song.progressions.len() {
+                            song.progressions.remove(i);
+                        }
+                    }),
+                    ToSong => {}
+                }
+            }
+        }
+        if !mine.is_empty() || !in_song.is_empty() {
+            caption(ui, "Common progressions");
+            ui.add_space(4.0);
+        }
+        let builtin: Vec<_> = palette::progressions(key.mode)
+            .into_iter()
+            .filter_map(|p| {
+                parse_progression(&key, p.chords)
+                    .ok()
+                    .map(|c| (p.name.to_string(), p.chords.to_string(), c))
+            })
+            .collect();
+        let all: Vec<_> = builtin
+            .iter()
+            .map(|(n, _, c)| (n.clone(), c.clone()))
+            .collect();
+        if let Some((i, a)) =
+            progression_cards(ui, &key, &all, &[Insert, ToSong, ToLibrary], "common")
+        {
+            let p = numerals_model::CustomProgression {
+                name: builtin[i].0.clone(),
+                chords: builtin[i].1.clone(),
+            };
+            match a {
+                Insert => self.insert_many(&builtin[i].2, bar),
+                ToSong => self.edit(|song| song.progressions.push(p)),
+                ToLibrary => {
+                    self.library.push(p);
+                    self.save_library();
+                }
+                Delete => {}
+            }
+        }
+    }
+
+    fn save_library(&mut self) {
+        if let Err(e) = crate::library::save(&self.library) {
+            self.say(format!("Could not save your progressions: {e}"));
+        }
+    }
+}
+
+/// Tabs on a darker strip that runs the panel's full width, over a full-width line. The open
+/// tab is a raised tab joined to the panel below it.
+pub(super) fn tab_header<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    tabs: &[(T, &str)],
+    note: &str,
+    icons: &[Icon],
+) {
+    let h = 36.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 0, bg());
+    let line_y = rect.bottom() - 0.5;
+    p.hline(rect.x_range(), line_y, egui::Stroke::new(1.0, border()));
+    let font = egui::FontId::proportional(13.5);
+    let mut x = rect.left() + 10.0;
+    // With icons to fall back on, the names give way to them when they would not fit.
+    let names_w: f32 = tabs
+        .iter()
+        .map(|(_, n)| {
+            p.layout_no_wrap(n.to_string(), font.clone(), text())
+                .size()
+                .x
+                + 30.0
+        })
+        .sum();
+    let compact = !icons.is_empty() && names_w + 20.0 > rect.width();
+    // The inspector's tabs (the ones with icons) are centred; the palette's start at the left.
+    if !icons.is_empty() {
+        let total = if compact {
+            tabs.len() as f32 * 42.0 - 2.0
+        } else {
+            names_w - 2.0
+        };
+        x = rect.center().x - total / 2.0;
+    }
+    for (i, (tab, name)) in tabs.iter().enumerate() {
+        let galley = p.layout_no_wrap(name.to_string(), font.clone(), text());
+        let tab_w = if compact {
+            40.0
+        } else {
+            galley.size().x + 28.0
+        };
+        let tab_rect = egui::Rect::from_min_max(
+            egui::pos2(x, rect.top() + 6.0),
+            egui::pos2(x + tab_w, rect.bottom()),
+        );
+        x = tab_rect.right() + 2.0;
+        let r = ui.interact(
+            tab_rect,
+            ui.scope_id().with(("palette_tab", *name)),
+            egui::Sense::click(),
+        );
+        let open = *value == *tab;
+        let radius = egui::CornerRadius {
+            nw: 7,
+            ne: 7,
+            sw: 0,
+            se: 0,
+        };
+        if open {
+            p.rect_filled(tab_rect, radius, surface());
+            // Sides and top, leaving the bottom open into the panel.
+            let t = tab_rect.shrink2(vec2(0.5, 0.0));
+            let mut path = vec![t.left_bottom()];
+            path.extend(rounded_top(t, 7.0));
+            path.push(t.right_bottom());
+            p.add(egui::Shape::line(path, egui::Stroke::new(1.0, border())));
+            p.hline(
+                tab_rect.x_range().shrink(1.0),
+                line_y,
+                egui::Stroke::new(1.5, surface()),
+            );
+        } else if r.hovered() {
+            p.rect_filled(tab_rect.shrink2(vec2(0.0, 2.0)), radius, surface_2());
+        }
+        let fg = if open || r.hovered() {
+            text()
+        } else {
+            text_muted()
+        };
+        if compact {
+            icons::paint(
+                &p,
+                egui::Rect::from_center_size(tab_rect.center() + vec2(0.0, 1.0), vec2(16.0, 16.0)),
+                icons[i],
+                fg,
+            );
+            r.clone().on_hover_text(*name);
+        } else {
+            p.galley_with_override_text_color(
+                tab_rect.center() - galley.size() / 2.0 + vec2(0.0, 1.0),
+                galley,
+                fg,
+            );
+        }
+        if r.clicked() {
+            *value = *tab;
+        }
+    }
+    p.text(
+        egui::pos2(rect.right() - 12.0, rect.center().y + 2.0),
+        egui::Align2::RIGHT_CENTER,
+        note,
+        egui::FontId::proportional(11.5),
+        text_faint(),
+    );
+}
+
+/// The top edge of `r` with rounded corners of radius `rad`, left to right.
+fn rounded_top(r: egui::Rect, rad: f32) -> Vec<egui::Pos2> {
+    let mut pts = Vec::new();
+    let arc = |c: egui::Pos2, from: f32, to: f32, pts: &mut Vec<egui::Pos2>| {
+        for i in 0..=6 {
+            let a = from + (to - from) * i as f32 / 6.0;
+            pts.push(c + rad * vec2(a.cos(), a.sin()));
+        }
+    };
+    use std::f32::consts::PI;
+    arc(
+        egui::pos2(r.left() + rad, r.top() + rad),
+        PI,
+        1.5 * PI,
+        &mut pts,
+    );
+    arc(
+        egui::pos2(r.right() - rad, r.top() + rad),
+        1.5 * PI,
+        2.0 * PI,
+        &mut pts,
+    );
+    pts
+}
+
+/// Whether `at` was on an interactive widget other than `except` in `layer` last frame.
+fn on_control(ctx: &egui::Context, layer: egui::LayerId, except: egui::Id, at: egui::Pos2) -> bool {
+    ctx.viewport(|v| {
+        v.prev_pass.widgets.get_layer(layer).any(|w| {
+            w.id != except
+                && w.enabled
+                && (w.sense.senses_click() || w.sense.senses_drag())
+                && w.interact_rect.contains(at)
+        })
+    })
+}
+
 impl NumeralsEditor {
     /// The top bar: app mark, file menu, undo, transport, and the panel toggles.
     pub(super) fn app_bar(&mut self, ui: &mut egui::Ui, song: &Song) {
         use super::chrome::{self, WinCmd};
+        // The bar's whole height, frame margin included: the tempo, key and meter fill it.
+        let full = ui.max_rect().expand2(vec2(0.0, 8.0)).y_range();
         // In the app, the bar is the title bar: drag it to move the window, double-click to
         // maximize. Widgets added after this take the clicks over it.
         if self.standalone {
@@ -30,24 +495,33 @@ impl NumeralsEditor {
                 ui.scope_id().with("title_bar"),
                 egui::Sense::click_and_drag(),
             );
-            if r.double_clicked() {
+            // Presses on a control (a button, the tempo, a menu) are the control's, not a move.
+            let on_control = |at: egui::Pos2| on_control(ui.ctx(), r.layer_id, r.id, at);
+            let pressed_at = ui.input(|i| i.pointer.press_origin());
+            let background = pressed_at.is_none_or(|at| !on_control(at));
+            if r.double_clicked() && background {
                 self.win_cmds.push(WinCmd::ToggleMaximize);
             }
-            self.track_drag(&r, WinCmd::MoveStart);
+            if background {
+                self.track_drag(&r, WinCmd::MoveStart);
+            }
         }
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if self.standalone {
                 ui.add_space(chrome::LEFT_INSET);
             }
-            let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
             icons::logo(ui.painter(), rect);
             ui.add_space(4.0);
-            ui.label(RichText::new("Numerals").strong().size(15.0).color(TEXT));
+            // A host shows the plugin's name in its own frame.
+            if self.standalone {
+                ui.label(RichText::new("Numerals").strong().size(15.0).color(text()));
+            }
             if let Some(p) = self.file_path.as_ref().and_then(|p| p.file_stem()) {
                 ui.label(
                     RichText::new(format!("· {}", p.to_string_lossy()))
-                        .color(TEXT_MUTED)
+                        .color(text_muted())
                         .size(13.0),
                 );
             }
@@ -70,7 +544,16 @@ impl NumeralsEditor {
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     self.transport(ui, song);
-                    vsep(ui);
+                    ui.add_space(6.0);
+                    // Tempo, key and meter: one control in three parts, flush with the bar.
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    // Linked to a host, the host's tempo rules: nothing to show.
+                    if self.standalone || !song.linked {
+                        self.tempo_cell(ui, full, song);
+                    }
+                    self.key_and_meter(ui, full, song);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add_space(6.0);
                     self.section_settings(ui, song);
                     ui.min_rect().width()
                 },
@@ -94,27 +577,17 @@ impl NumeralsEditor {
                     }
                     vsep(ui);
                 }
+                // Right to left: the melody lane ends up leftmost.
                 let p = &mut self.prefs;
+                icon_toggle(ui, &mut p.inspector, Icon::Inspector, "Inspector (P)");
+                icon_toggle(ui, &mut p.palette, Icon::Palette, "Chord palette");
                 icon_toggle(
                     ui,
-                    &mut p.inspector,
-                    Icon::SidebarRight,
-                    "Chord inspector (P)",
-                );
-                icon_toggle(ui, &mut p.palette, Icon::PanelBottom, "Chord palette");
-                icon_toggle(
-                    ui,
-                    &mut p.outputs,
-                    Icon::Outputs,
-                    "Outputs: MIDI channels, octaves and preview sound",
-                );
-                icon_toggle(ui, &mut p.melody, Icon::Grid, "Melody lane");
-                icon_toggle(
-                    ui,
-                    &mut p.midi_in,
+                    &mut p.keys,
                     Icon::Keys,
-                    "MIDI input readout and recording",
+                    "Piano and fretboard: the notes that sound, and why",
                 );
+                icon_toggle(ui, &mut p.melody, Icon::PianoRoll, "Melody lane");
             });
         });
     }
@@ -135,6 +608,31 @@ impl NumeralsEditor {
                 self.edit(|song| song.linked = l);
             }
         }
+        if !linked {
+            let playing = self.shared.preview_playing.load(Ordering::Relaxed);
+            let r = if playing {
+                widgets::transport_button(ui, Icon::Stop, danger_bright(), true, "Stop (Space)")
+            } else {
+                widgets::transport_button(
+                    ui,
+                    Icon::Play,
+                    widgets::PLAY_GREEN,
+                    false,
+                    "Play (Space)",
+                )
+            };
+            if r.clicked() {
+                self.shared
+                    .preview_playing
+                    .store(!playing, Ordering::Relaxed);
+            }
+        }
+        self.record_toggle(ui, song);
+    }
+
+    /// The tempo cell: the song tempo to drag or type, or the host's while linked.
+    fn tempo_cell(&mut self, ui: &mut egui::Ui, full: egui::Rangef, song: &Song) {
+        let linked = song.linked && !self.standalone;
         if linked {
             let host = self.shared.status.tempo();
             let text = if self.shared.status.source() == ClockSource::Host && host > 0.0 {
@@ -142,102 +640,75 @@ impl NumeralsEditor {
             } else {
                 "Host tempo".into()
             };
-            ui.label(RichText::new(text).monospace().color(TEXT_MUTED))
-                .on_hover_text("Following the host. Unlink to use the song tempo.");
-        } else {
-            let playing = self.shared.preview_playing.load(Ordering::Relaxed);
-            let r = icon_button_ex(
-                ui,
-                if playing { Icon::Stop } else { Icon::Play },
-                if playing {
-                    "Stop (Space)"
-                } else {
-                    "Play (Space)"
-                },
-                playing,
-                true,
+            let r = widgets::bar_cell(ui, 110.0, full, egui::Sense::hover(), false);
+            ui.painter().text(
+                r.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::monospace(13.0),
+                text_muted(),
             );
-            if r.clicked() {
-                self.shared
-                    .preview_playing
-                    .store(!playing, Ordering::Relaxed);
-            }
-            let mut t = song.unlinked_tempo_bpm;
-            ui.add(
-                egui::DragValue::new(&mut t)
-                    .range(MIN_TEMPO..=MAX_TEMPO)
-                    .speed(0.5)
-                    .suffix(" BPM"),
-            )
-            .on_hover_text("Song tempo. Drag or type.");
-            if t != song.unlinked_tempo_bpm {
-                self.edit(|song| song.unlinked_tempo_bpm = t);
-            }
+            r.on_hover_text("Following the host. Unlink to use the song tempo.");
+        } else if let Some(t) = widgets::tempo_field(
+            ui,
+            full,
+            song.unlinked_tempo_bpm,
+            MIN_TEMPO..=MAX_TEMPO,
+            "Song tempo. Drag left or right (Shift for fine steps), or click to type.",
+        ) {
+            self.edit(|song| song.unlinked_tempo_bpm = t);
+        }
+    }
+
+    /// The active section's key and meter, as bar cells beside the tempo.
+    fn key_and_meter(&mut self, ui: &mut egui::Ui, full: egui::Rangef, song: &Song) {
+        let sec = song.active();
+        if let Some(key) = super::keypicker::key_picker(ui, full, sec.key, &self.popup_blur.clone())
+            && key != sec.key
+        {
+            self.edit(|song| song.active_mut().key = key);
+        }
+        let mut meter = sec.beats_per_bar;
+        let r = widgets::bar_cell(ui, 64.0, full, egui::Sense::click(), false)
+            .on_hover_text("Meter of this section");
+        ui.painter().text(
+            r.rect.left_center() + vec2(12.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            format!("{meter}/4"),
+            egui::FontId::proportional(14.0),
+            text(),
+        );
+        icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(r.rect.right_center() - vec2(14.0, 0.0), vec2(12.0, 12.0)),
+            Icon::Chevron,
+            text_muted(),
+        );
+        egui::Popup::menu(&r)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(64.0);
+                for m in METERS {
+                    if ui.selectable_label(meter == m, format!("{m}/4")).clicked() {
+                        meter = m;
+                        ui.close();
+                    }
+                }
+            });
+        if meter != sec.beats_per_bar {
+            self.edit(|song| {
+                let s = song.active_mut();
+                s.beats_per_bar = meter;
+                s.sanitize();
+            });
         }
     }
 
     /// Sections as tabs, then the active section's key, meter, length, start and play mode.
     pub(super) fn section_bar(&mut self, ui: &mut egui::Ui, song: &Song) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let active = song.active_section;
-            for s in &song.sections {
-                if let Some((id, name)) = &mut self.renaming
-                    && *id == s.id
-                {
-                    let edit_id = ui.scope_id().with(("section_name", *id));
-                    let r = ui.add(
-                        egui::TextEdit::singleline(name)
-                            .id(edit_id)
-                            .desired_width(90.0),
-                    );
-                    // Focus the field once, when renaming starts; after that, Enter, Tab or a
-                    // click anywhere else saves the name and Escape puts the old one back.
-                    if std::mem::take(&mut self.rename_focus) {
-                        r.request_focus();
-                        // Select the whole name, so typing replaces it.
-                        if let Some(mut st) =
-                            egui::text_edit::TextEditState::load(ui.ctx(), edit_id)
-                        {
-                            st.cursor.set_char_range(Some(
-                                egui::text::CCursorRange::select_all_str(name),
-                            ));
-                            st.store(ui.ctx(), edit_id);
-                        }
-                    }
-                    let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    let clicked_off = !r.has_focus()
-                        && !r.gained_focus()
-                        && ui.input(|i| i.pointer.any_pressed())
-                        && !r.hovered();
-                    if r.lost_focus() || clicked_off || cancel {
-                        let (id, name) = self.renaming.take().unwrap();
-                        let name = name.trim().to_string();
-                        if !cancel && !name.is_empty() {
-                            self.edit(|song| {
-                                if let Some(sec) = song.sections.iter_mut().find(|x| x.id == id) {
-                                    sec.name = name;
-                                }
-                            });
-                        }
-                    }
-                    continue;
-                }
-                let r = pill(ui, s.id == active, &s.name);
-                if r.clicked() && s.id != active {
-                    let id = s.id;
-                    self.shared.store.edit(|song| song.active_section = id);
-                    self.cursor = 0;
-                    self.selection = None;
-                }
-                if r.double_clicked() {
-                    self.renaming = Some((s.id, s.name.clone()));
-                    self.rename_focus = true;
-                }
-                r.on_hover_text(
-                    "Click to open, double-click to rename. Shift+Page Up/Down to switch.",
-                );
-            }
+            self.section_tabs(ui, song);
             if icon_button(ui, Icon::Plus, "Add a section").clicked() {
                 self.edit(|song| song.add_section());
                 self.cursor = 0;
@@ -251,15 +722,35 @@ impl NumeralsEditor {
                 self.selection = None;
             }
 
-            vsep(ui);
+            // Length and start sit at the right-hand end of the bar.
             let sec = song.active();
-            caption(ui, "Length");
             let mut bars = sec.bars;
-            ui.add(
-                egui::DragValue::new(&mut bars)
-                    .range(1..=numerals_model::song::MAX_BARS)
-                    .suffix(" bars"),
-            );
+            let mut start = sec.host_start;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // Added right to left: the last thing on the bar first.
+                if !self.standalone {
+                    ui.add(
+                        egui::DragValue::new(&mut start.beat)
+                            .range(1..=12)
+                            .prefix("beat "),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut start.bar)
+                            .range(1..=9999)
+                            .prefix("bar "),
+                    )
+                    .on_hover_text("Where this section starts on the host timeline");
+                    caption(ui, "Starts at");
+                    vsep(ui);
+                }
+                ui.add(
+                    egui::DragValue::new(&mut bars)
+                        .range(1..=numerals_model::song::MAX_BARS)
+                        .suffix(" bars"),
+                );
+                caption(ui, "Length");
+            });
             if bars != sec.bars {
                 self.edit(|song| {
                     let s = song.active_mut();
@@ -267,53 +758,15 @@ impl NumeralsEditor {
                     s.sanitize();
                 });
             }
-
-            vsep(ui);
-            let mut start = sec.host_start;
-            if !self.standalone {
-                caption(ui, "Starts at");
-                ui.add(
-                    egui::DragValue::new(&mut start.bar)
-                        .range(1..=9999)
-                        .prefix("bar "),
-                )
-                .on_hover_text("Where this section starts on the host timeline");
-                ui.add(
-                    egui::DragValue::new(&mut start.beat)
-                        .range(1..=12)
-                        .prefix("beat "),
-                );
-            }
             if start != sec.host_start {
                 self.edit(|song| song.active_mut().host_start = start);
-            }
-            if self.prefs.midi_in {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.input_controls(ui, song);
-                });
             }
         });
     }
 
-    /// The active section's key, meter and play mode, shown in the app bar beside the tempo.
+    /// "Match host" (when the host's meter differs) and the play mode, after the meter.
     fn section_settings(&mut self, ui: &mut egui::Ui, song: &Song) {
         let sec = song.active();
-        if let Some(key) = super::keypicker::key_picker(ui, sec.key)
-            && key != sec.key
-        {
-            self.edit(|song| song.active_mut().key = key);
-        }
-        let mut meter = sec.beats_per_bar;
-        egui::ComboBox::from_id_salt("meter")
-            .width(48.0)
-            .selected_text(format!("{meter}/4"))
-            .show_ui(ui, |ui| {
-                for m in METERS {
-                    ui.selectable_value(&mut meter, m, format!("{m}/4"));
-                }
-            })
-            .response
-            .on_hover_text("Meter of this section");
         if let Some((n, d)) = self.shared.status.time_sig()
             && !self.standalone
             && d == 4
@@ -321,12 +774,10 @@ impl NumeralsEditor {
             && METERS.contains(&(n as u8))
             && ui.small_button("Match host").clicked()
         {
-            meter = n as u8;
-        }
-        if meter != sec.beats_per_bar {
+            let m = n as u8;
             self.edit(|song| {
                 let s = song.active_mut();
-                s.beats_per_bar = meter;
+                s.beats_per_bar = m;
                 s.sanitize();
             });
         }
@@ -348,6 +799,59 @@ impl NumeralsEditor {
         }
     }
 
+    /// The zoom: a slider that stops at set levels, and a menu of the common ones, which also
+    /// reads out the level.
+    fn zoom_controls(&mut self, ui: &mut egui::Ui) {
+        let mut i = ZOOMS
+            .iter()
+            .enumerate()
+            .min_by(|a, b| {
+                (a.1 - self.prefs.zoom)
+                    .abs()
+                    .total_cmp(&(b.1 - self.prefs.zoom).abs())
+            })
+            .map_or(0, |(i, _)| i);
+        let percent = |z: f32| format!("{}%", (z * 100.0).round());
+        // Right to left: the menu, the slider, then its name.
+        // Flush with the bar: no button box, just the percentage as text, lit when hovered.
+        ui.scope(|ui| {
+            let w = &mut ui.visuals_mut().widgets;
+            for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                s.bg_stroke = egui::Stroke::NONE;
+                s.weak_bg_fill = egui::Color32::TRANSPARENT;
+                s.bg_fill = egui::Color32::TRANSPARENT;
+                s.expansion = 0.0;
+            }
+            egui::ComboBox::from_id_salt("zoom_levels")
+                .width(46.0)
+                .selected_text(egui::RichText::new(percent(ZOOMS[i])).color(text_muted()))
+                .show_ui(ui, |ui| {
+                    for (n, z) in ZOOMS.iter().enumerate() {
+                        if COMMON_ZOOMS.contains(z) || n == i {
+                            ui.selectable_value(&mut i, n, percent(*z));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Zoom to a common level. Ctrl or Cmd with + and - also zoom.");
+        });
+        let mut f = i as f32;
+        let stops = ZOOMS.len();
+        widgets::range_slider(
+            ui,
+            &mut f,
+            0.0..=(stops - 1) as f32,
+            120.0,
+            purple(2),
+            ZOOMS.iter().position(|z| *z == 1.0).unwrap_or(0) as f32,
+            Some(stops),
+        )
+        .on_hover_text("Zoom the chord staff and melody grid. Double-click for 100%.");
+        i = f.round() as usize;
+        self.prefs.zoom = ZOOMS[i.min(ZOOMS.len() - 1)];
+        caption(ui, "Zoom");
+    }
+
     pub(super) fn status_line(&mut self, ui: &mut egui::Ui, song: &Song) {
         ui.horizontal_centered(|ui| {
             let st = &self.shared.status;
@@ -355,26 +859,26 @@ impl NumeralsEditor {
             let source = st.source();
             let alive = st.alive.load(Ordering::Relaxed);
             let (dot, state) = match (alive, source, playing) {
-                (false, _, _) => (TEXT_FAINT, "Audio not running".to_string()),
+                (false, _, _) => (text_faint(), "Audio not running".to_string()),
                 (_, ClockSource::NoTransport, _) if self.standalone => {
-                    (TEXT_FAINT, "Stopped · Space to play".to_string())
+                    (text_faint(), "Stopped · Space to play".to_string())
                 }
                 (_, ClockSource::NoTransport, _) => {
-                    (WARNING, "Host gives no transport".to_string())
+                    (warning(), "Host gives no transport".to_string())
                 }
-                (_, ClockSource::Host, true) => (SUCCESS, "Host playing".to_string()),
+                (_, ClockSource::Host, true) => (success(), "Host playing".to_string()),
                 (_, ClockSource::Host, false) => (
-                    TEXT_FAINT,
+                    text_faint(),
                     "Host stopped · Press play in the host".to_string(),
                 ),
-                (_, ClockSource::Internal, true) => (SUCCESS, "Playing".to_string()),
+                (_, ClockSource::Internal, true) => (success(), "Playing".to_string()),
                 (_, ClockSource::Internal, false) => {
-                    (TEXT_FAINT, "Stopped · Space to play".to_string())
+                    (text_faint(), "Stopped · Space to play".to_string())
                 }
             };
             let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
             ui.painter().circle_filled(r.center(), 4.0, dot);
-            ui.label(RichText::new(state).small().color(TEXT_MUTED));
+            ui.label(RichText::new(state).small().color(text_muted()));
             if let Some(b) = st.host_beat() {
                 let (n, d) = st.time_sig().unwrap_or((4, 4));
                 let bar_q = n as f64 * 4.0 / d as f64;
@@ -384,7 +888,7 @@ impl NumeralsEditor {
                 ui.label(
                     RichText::new(format!("{bar}:{beat}"))
                         .monospace()
-                        .color(TEXT_MUTED),
+                        .color(text_muted()),
                 );
             }
             if !self.standalone {
@@ -395,7 +899,7 @@ impl NumeralsEditor {
                         "· Unlinked"
                     })
                     .small()
-                    .color(TEXT_FAINT),
+                    .color(text_faint()),
                 );
             }
             let (what, ticks, tip) = if self.melody_focused {
@@ -415,7 +919,7 @@ impl NumeralsEditor {
             ui.label(
                 RichText::new(format!("· New {what}: {beats} beats"))
                     .small()
-                    .color(TEXT_FAINT),
+                    .color(text_faint()),
             )
             .on_hover_text(tip);
             if let Some(err) = self.shared.store.load_error() {
@@ -427,22 +931,20 @@ impl NumeralsEditor {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().slider_width = 110.0;
+                ui.spacing_mut().slider_rail_height = 4.0;
+                ui.spacing_mut().interact_size.y = 14.0;
                 // A quiet handle: egui outlines it with the text colour, which glares here.
                 let w = &mut ui.visuals_mut().widgets;
                 for s in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-                    s.fg_stroke = egui::Stroke::new(1.0, with_alpha(PURPLE[2], 90));
+                    s.fg_stroke = egui::Stroke::new(1.0, with_alpha(purple(2), 90));
                 }
-                ui.add(
-                    egui::Slider::new(&mut self.prefs.zoom, 0.5..=2.5)
-                        .show_value(false)
-                        .trailing_fill(true),
-                )
-                .on_hover_text("Zoom the chord staff and melody grid");
-                caption(ui, "Zoom");
+                self.zoom_controls(ui);
+                vsep(ui);
+                self.midi_controls(ui, song);
                 ui.add_space(8.0);
                 if let Some((msg, at)) = &self.message {
                     if at.elapsed() < Duration::from_secs(6) {
-                        ui.label(RichText::new(msg).small().color(PURPLE[1]));
+                        ui.label(RichText::new(msg).small().color(purple(1)));
                         ui.ctx().request_repaint_after(Duration::from_millis(500));
                     } else {
                         self.message = None;
@@ -452,86 +954,229 @@ impl NumeralsEditor {
         });
     }
 
-    /// Per-lane output settings: MIDI channel, octave, and preview sound.
-    pub(super) fn outputs_panel(&mut self, ui: &mut egui::Ui, song: &Song) {
+    /// The outputs, as a sideways mixer: one strip per lane with its MIDI channel, MIDI out
+    /// and preview-sound toggles, octave and velocity. The plugin, which has no mixer panel,
+    /// also shows each lane's preview level and the output volume here.
+    /// The outputs panel: each lane's MIDI channel, octave and preview sound. In the app the
+    /// mixer (preview levels and output volume) has its own area on the right; the plugin, which
+    /// has no mixer, shows the levels in the lane strips.
+    /// The inspector's Outputs tab: one card a lane, with where it goes and what plays it. In
+    /// the plugin the lanes' preview levels and the output volume are here too; the standalone
+    /// app has them in the Mixer tab.
+    pub(super) fn outputs_tab(&mut self, ui: &mut egui::Ui, song: &Song) {
         let Some(gui) = self.gui.clone() else { return };
         let setter = gui.param_setter();
-        ui.horizontal(|ui| {
-            for lane in Lane::ALL {
-                let cfg = *song.lane(lane);
-                let mut out = cfg.midi_out;
-                let mut audio = cfg.audio_preview;
-                let mut ch = cfg.channel;
-                card(ui, |ui| {
-                    ui.set_width(250.0);
+        let levels_here = !self.standalone;
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for lane in Lane::ALL {
+            let cfg = *song.lane(lane);
+            let (mut out, mut audio, mut ch) = (cfg.midi_out, cfg.audio_preview, cfg.channel);
+            let mut sound = None;
+            let mut picked = None;
+            strip_frame()
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(lane.name()).strong().color(TEXT));
+                        let (r, resp) =
+                            ui.allocate_exact_size(vec2(8.0, 18.0), egui::Sense::click());
+                        let swatch = egui::Rect::from_center_size(
+                            r.center(),
+                            vec2(if resp.hovered() { 8.0 } else { 5.0 }, 18.0),
+                        );
+                        ui.painter().rect_filled(swatch, 2.0, lane_color(&cfg));
+                        let resp = resp
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(
+                                "Lane colour (also lights its fader button on a Launchkey)",
+                            );
+                        egui::Popup::menu(&resp)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| picked = color_grid(ui, &cfg));
+                        ui.label(RichText::new(cfg.lane.name()).strong().color(text()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(egui::DragValue::new(&mut ch).range(1..=16).prefix("Ch "))
-                                .on_hover_text("MIDI channel for this lane");
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            icon_toggle(
+                                ui,
+                                &mut audio,
+                                Icon::Speaker,
+                                "Play this lane through the preview sound",
+                            );
+                            icon_toggle(ui, &mut out, Icon::Midi, "Send this lane as MIDI");
                         });
                     });
-                    ui.horizontal(|ui| {
-                        switch(ui, &mut out, "MIDI out");
-                        switch(ui, &mut audio, "Preview sound");
+                    field_row(ui, "Channel", |ui| {
+                        ui.add_sized(
+                            [64.0, 22.0],
+                            egui::DragValue::new(&mut ch).range(1..=16).prefix("Ch "),
+                        )
+                        .on_hover_text("MIDI channel for this lane");
                     });
-                    let octave = match lane {
-                        Lane::Chords => &self.params.chord_octave,
-                        Lane::Bass => &self.params.bass_octave,
-                        Lane::Melody => &self.params.melody_octave,
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Octave").small().color(TEXT_MUTED));
-                        ui.add(ParamSlider::for_param(octave, &setter).with_width(130.0));
+                    field_row(ui, "Instrument", |ui| {
+                        sound = self.instrument_cell(ui, lane, cfg.sound(), ui.available_width());
                     });
-                    match lane {
+                    field_row(ui, "Octave", |ui| {
+                        let octave = match lane {
+                            Lane::Chords => &self.params.chord_octave,
+                            Lane::Bass => &self.params.bass_octave,
+                            Lane::Melody => &self.params.melody_octave,
+                        };
+                        let mut o = octave.value();
+                        let label = if o == 0 {
+                            "0".to_string()
+                        } else {
+                            format!("{o:+}")
+                        };
+                        if widgets::stepper(ui, &mut o, -2..=2, 120.0, &label)
+                            .on_hover_text("Octave shift")
+                            .changed()
+                        {
+                            setter.begin_set_parameter(octave);
+                            setter.set_parameter(octave, o);
+                            setter.end_set_parameter(octave);
+                        }
+                    });
+                    field_row(ui, "Velocity", |ui| match lane {
                         Lane::Chords => {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("Velocity").small().color(TEXT_MUTED));
-                                ui.add(
-                                    ParamSlider::for_param(&self.params.velocity, &setter)
-                                        .with_width(130.0),
-                                );
-                            });
+                            let p = &self.params.velocity;
+                            let mut v = (p.value() - 1) as f32 / 126.0;
+                            let w = (ui.available_width() - VALUE_W - PAN_SLOT).max(60.0);
+                            let r = widgets::level_slider(
+                                ui,
+                                &mut v,
+                                w,
+                                lane_color(&cfg),
+                                &p.value().to_string(),
+                                (80 - 1) as f32 / 126.0,
+                            )
+                            .on_hover_text("How hard chord and bass notes are played");
+                            param_drag(&setter, p, &r, 1 + (v * 126.0).round() as i32);
                         }
                         Lane::Bass => {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("Preview vol").small().color(TEXT_MUTED));
-                                ui.add(
-                                    ParamSlider::for_param(&self.params.preview_volume, &setter)
-                                        .with_width(130.0),
-                                );
-                            });
+                            ui.label(RichText::new("As chords").small().color(text_faint()));
                         }
                         Lane::Melody => {
-                            let mut echo = song.echo_input;
-                            if switch(ui, &mut echo, "Echo MIDI input")
-                                .on_hover_text(
-                                    "Play notes from the MIDI input through this lane, so you hear \
-                                     what you play on the melody's channel",
-                                )
-                                .changed()
-                            {
-                                self.edit(|song| song.echo_input = echo);
-                            }
+                            ui.label(RichText::new("From the notes").small().color(text_faint()));
                         }
+                    });
+                    if levels_here {
+                        field_row(ui, "Level", |ui| self.level_cell(ui, &cfg));
                     }
                 });
-                if out != cfg.midi_out || audio != cfg.audio_preview || ch != cfg.channel {
-                    self.edit(|song| {
-                        let l = song.lane_mut(lane);
-                        l.midi_out = out;
-                        l.audio_preview = audio;
-                        l.channel = ch;
-                    });
-                }
+            if let Some(c) = picked {
+                self.edit(|song| song.lane_mut(lane).color = c);
             }
+            if let Some(snd) = sound {
+                self.edit(|song| {
+                    let l = song.lane_mut(lane);
+                    l.sound = Some(snd);
+                    // Picking an instrument means wanting to hear it.
+                    l.audio_preview = true;
+                });
+            }
+            if out != cfg.midi_out || audio != cfg.audio_preview || ch != cfg.channel {
+                self.edit(|song| {
+                    let l = song.lane_mut(lane);
+                    l.midi_out = out;
+                    l.audio_preview = audio;
+                    l.channel = ch;
+                });
+            }
+        }
+        if levels_here {
+            strip_frame()
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    field_row(ui, "Output", |ui| self.output_volume(ui, &setter));
+                });
+        }
+    }
+
+    /// The inspector's Mixer tab (standalone app): each lane's preview level, and the output
+    /// volume.
+    pub(super) fn mixer_tab(&mut self, ui: &mut egui::Ui, song: &Song) {
+        let Some(gui) = self.gui.clone() else { return };
+        let setter = gui.param_setter();
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        // No card: the rows sit on the panel itself.
+        ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+        for lane in Lane::ALL {
+            let cfg = *song.lane(lane);
+            mixer_row(ui, lane_color(&cfg), lane.name(), |ui| {
+                self.level_cell(ui, &cfg)
+            });
+        }
+        mixer_row(ui, primary(), "Output", |ui| {
+            self.output_volume(ui, &setter)
         });
     }
 
-    /// The chord inspector: everything about the chord under the cursor.
+    /// A lane's preview level, from the preferences (the Launchkey's faders set it too).
+    fn level_cell(&mut self, ui: &mut egui::Ui, cfg: &numerals_model::LaneConfig) {
+        // The pan knob sits at the end of the row.
+        let w = (ui.available_width() - VALUE_W - PAN_SLOT).max(60.0);
+        let i = cfg.lane.index();
+        let mut v = self.prefs.levels[i];
+        let text = format!("{}%", (v * 100.0).round());
+        widgets::level_slider(ui, &mut v, w, lane_color(cfg), &text, 1.0)
+            .on_hover_text("Preview level of this lane. Double-click for 100%.");
+        self.prefs.levels[i] = v;
+        let mut pan = self.prefs.pans[i];
+        let tip = match pan {
+            p if p.abs() < 0.005 => {
+                "Pan: centre. Drag to move it; double-click to centre.".to_string()
+            }
+            p if p < 0.0 => format!("Pan: {:.0}% left. Double-click to centre.", -p * 100.0),
+            p => format!("Pan: {:.0}% right. Double-click to centre.", p * 100.0),
+        };
+        widgets::knob(
+            ui,
+            &mut pan,
+            -1.0..=1.0,
+            0.0,
+            PAN_SLOT - 6.0,
+            lane_color(cfg),
+            true,
+        )
+        .on_hover_text(tip);
+        self.prefs.pans[i] = pan;
+    }
+
+    /// The preview sound's output volume, a host parameter.
+    fn output_volume(&mut self, ui: &mut egui::Ui, setter: &nice_plug::prelude::ParamSetter) {
+        let w = (ui.available_width() - VALUE_W - PAN_SLOT).max(60.0);
+        let p = &self.params.preview_volume;
+        let mut v = p.unmodulated_normalized_value();
+        let db = nice_plug::util::gain_to_db(p.value());
+        let text = if db <= -59.5 {
+            "-inf".to_string()
+        } else {
+            format!("{db:.0} dB")
+        };
+        let r = widgets::level_slider(
+            ui,
+            &mut v,
+            w,
+            primary(),
+            &text,
+            p.default_normalized_value(),
+        )
+        .on_hover_text("Output volume of the preview sound. Double-click for the default.");
+        if r.drag_started() || (r.changed() && !r.dragged()) {
+            setter.begin_set_parameter(p);
+        }
+        if r.changed() {
+            setter.set_parameter_normalized(p, v);
+        }
+        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            setter.end_set_parameter(p);
+        }
+    }
+
+    /// The inspector's Chord tab: everything about the chord under the cursor.
     pub(super) fn properties(&mut self, ui: &mut egui::Ui, song: &Song) {
-        caption(ui, "Chord");
         let sec = song.active();
         let key = sec.key;
         let found = self.target_range(song).and_then(|(a, b)| {
@@ -563,13 +1208,13 @@ impl NumeralsEditor {
                     RichText::new(symbol(&key, &c).unwrap_or_default())
                         .size(20.0)
                         .strong()
-                        .color(TEXT),
+                        .color(super::theme::text()),
                 );
                 if let Ok(bc) = build(&key, &c) {
                     ui.label(
                         RichText::new(bc.spelled().join("  "))
                             .monospace()
-                            .color(TEXT_MUTED),
+                            .color(text_muted()),
                     );
                 }
                 ui.label(
@@ -579,7 +1224,7 @@ impl NumeralsEditor {
                         e.start_tick as f32 / numerals_model::TICKS_PER_QUARTER as f32 + 1.0
                     ))
                     .small()
-                    .color(TEXT_FAINT),
+                    .color(text_faint()),
                 );
             });
         });
@@ -700,7 +1345,7 @@ impl NumeralsEditor {
                     }
                 });
             if kind.is_some() {
-                ui.label(RichText::new("of").color(TEXT_MUTED));
+                ui.label(RichText::new("of").color(text_muted()));
                 egui::ComboBox::from_id_salt("sec_target")
                     .width(60.0)
                     .selected_text(roman_for(&key, target))
@@ -727,32 +1372,38 @@ impl NumeralsEditor {
     }
 
     pub(super) fn palette(&mut self, ui: &mut egui::Ui, song: &Song) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let tabs = [
-                (PaletteTab::Chords, "Chords"),
-                (PaletteTab::Popular, "Popular"),
-                (PaletteTab::Find, "Find (8)"),
-                (PaletteTab::Progressions, "Progressions"),
-                (PaletteTab::Hooktheory, "Hooktheory"),
-            ];
-            for (tab, name) in tabs {
-                if pill(ui, self.prefs.palette_tab == tab, name).clicked() {
-                    self.prefs.palette_tab = tab;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.pad_controls(ui);
-                vsep(ui);
-                ui.label(
-                    RichText::new("Click to insert at the cursor · hover to hear")
-                        .small()
-                        .color(TEXT_FAINT),
-                );
-            });
-        });
-        ui.add_space(8.0);
+        let tabs = [
+            (PaletteTab::Chords, "Chords"),
+            (PaletteTab::Popular, "Popular"),
+            (PaletteTab::Find, "Find (8)"),
+            (PaletteTab::Progressions, "Progressions"),
+            (PaletteTab::Hooktheory, "Hooktheory"),
+        ];
+        tab_header(
+            ui,
+            &mut self.prefs.palette_tab,
+            &tabs,
+            self.prefs.audition.hint(),
+            &[],
+        );
+        // The panel has no margin of its own, so the header can run edge to edge.
+        egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 12,
+                right: 12,
+                top: 10,
+                bottom: 8,
+            })
+            .show(ui, |ui| self.palette_body(ui, song));
+    }
+
+    fn palette_body(&mut self, ui: &mut egui::Ui, song: &Song) {
         let key = song.active().key;
+        // The Hooktheory tab has panels and scroll areas of its own.
+        if self.prefs.palette_tab == PaletteTab::Hooktheory {
+            self.hooktheory_tab(ui, song);
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("palette_scroll")
             .auto_shrink([false, false])
@@ -764,7 +1415,7 @@ impl NumeralsEditor {
                         RichText::new(
                             "Type chords relative to the key, such as  I vi IV9 I64 iiadd9 bVI #ivo i7dor V7/ii. Enter inserts.",
                         )
-                        .color(TEXT_MUTED),
+                        .color(text_muted()),
                     );
                     ui.add_space(4.0);
                     let r = ui.add(
@@ -787,7 +1438,17 @@ impl NumeralsEditor {
                                 for c in chords {
                                     let t = label(&key, c).unwrap_or_default();
                                     let sym = symbol(&key, c).unwrap_or_default();
-                                    chord_chip(ui, &t, &sym, c.degree, vec2(60.0, 42.0), false);
+                                    let r = chord_chip(
+                                        ui,
+                                        &t,
+                                        &sym,
+                                        c.degree,
+                                        vec2(60.0, 42.0),
+                                        false,
+                                    );
+                                    if r.hovered() {
+                                        super::keyboard::hover_palette(ui.ctx(), *c);
+                                    }
                                 }
                             });
                         }
@@ -810,49 +1471,8 @@ impl NumeralsEditor {
                         }
                     }
                 }
-                PaletteTab::Progressions => {
-                    let bar = song.active().ticks_per_bar();
-                    // Cards in rows that fit the panel width.
-                    const CARD_W: f32 = 210.0;
-                    let per_row = ((ui.available_width() + 10.0) / (CARD_W + 30.0)).floor().max(1.0) as usize;
-                    let all: Vec<_> = palette::progressions(key.mode)
-                        .into_iter()
-                        .filter_map(|p| parse_progression(&key, p.chords).ok().map(|c| (p.name, c)))
-                        .collect();
-                    let mut picked = None;
-                    for row in all.chunks(per_row) {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            for (name, chords) in row {
-                                card(ui, |ui| {
-                                    ui.set_width(CARD_W);
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(*name).strong().color(TEXT));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if icon_button(ui, Icon::Plus, "Insert, one chord per bar").clicked() {
-                                                picked = Some(chords.clone());
-                                            }
-                                        });
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 3.0;
-                                        for c in chords {
-                                            let t = label(&key, c).unwrap_or_default();
-                                            if chord_chip(ui, &t, "", c.degree, vec2(38.0, 26.0), false).clicked() {
-                                                picked = Some(chords.clone());
-                                            }
-                                        }
-                                    });
-                                });
-                            }
-                        });
-                        ui.add_space(10.0);
-                    }
-                    if let Some(chords) = picked {
-                        self.insert_many(&chords, bar);
-                    }
-                }
-                PaletteTab::Hooktheory => self.hooktheory_tab(ui, song),
+                PaletteTab::Progressions => self.progressions_tab(ui, song),
+                PaletteTab::Hooktheory => {}
             });
     }
 
@@ -879,6 +1499,9 @@ impl NumeralsEditor {
                                 pad_mark(ui, r.rect, held);
                             }
                             if r.hovered() {
+                                super::keyboard::hover_palette(ui.ctx(), *c);
+                            }
+                            if self.wants_to_hear(ui, &r) {
                                 hovered = Some((text.clone(), *c));
                             }
                             if r.clicked() {
@@ -892,35 +1515,24 @@ impl NumeralsEditor {
         self.preview_on_hover(hovered, key);
     }
 
-    /// Launchkey pads: on or off, whether they follow the palette tab, and the connection.
-    fn pad_controls(&mut self, ui: &mut egui::Ui) {
-        if self.prefs.pads {
-            switch(ui, &mut self.prefs.pads_follow, "Follow tab").on_hover_text(
-                "Pads show the palette tab you are on (Chords or Popular). Off: always Chords.",
-            );
+    /// Whether `r` asks to hear its chord under the audition setting. A click always places.
+    fn wants_to_hear(&self, ui: &egui::Ui, r: &egui::Response) -> bool {
+        match self.prefs.audition {
+            Audition::Hover => r.hovered(),
+            Audition::ShiftHover => r.hovered() && ui.input(|i| i.modifiers.shift),
+            Audition::RightClick => r.secondary_clicked(),
         }
-        let (dot, tip) = match self.launchkey.connected() {
-            Some(name) if self.launchkey.active() => (SUCCESS, format!("Pads on {name}")),
-            Some(name) => (
-                WARNING,
-                format!("{name}: switch the pads to the DAW layout to see chords"),
-            ),
-            None if self.prefs.pads => (TEXT_FAINT, "Looking for a Launchkey MK4…".to_string()),
-            None => (
-                TEXT_FAINT,
-                "Show these chords on a Launchkey MK4's pads".to_string(),
-            ),
-        };
-        let r = toggle_pill(ui, &mut self.prefs.pads, "Pads");
-        if self.prefs.pads {
-            let c = egui::pos2(r.rect.left() - 6.0, r.rect.center().y);
-            ui.painter().circle_filled(c, 3.5, dot);
-            ui.add_space(10.0);
-        }
-        r.on_hover_text(tip);
     }
 
+    /// Play the chord asked for: once per chord while hovering, or on every right-click.
     fn preview_on_hover(&mut self, hovered: Option<(String, numerals_theory::Chord)>, key: &Key) {
+        if self.prefs.audition == Audition::RightClick {
+            if let Some((_, c)) = hovered {
+                self.audition_chord(key, &c, Some(1.0));
+            }
+            self.hovered_palette = None;
+            return;
+        }
         let name = hovered.as_ref().map(|(s, _)| s.clone());
         if name != self.hovered_palette {
             if let Some((_, c)) = hovered {
@@ -946,8 +1558,8 @@ fn toggle_pill(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
 fn empty_state(ui: &mut egui::Ui, title: &str, hint: &str) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new(title).size(15.0).color(TEXT_MUTED));
-        ui.label(RichText::new(hint).small().color(TEXT_FAINT));
+        ui.label(RichText::new(title).size(15.0).color(text_muted()));
+        ui.label(RichText::new(hint).small().color(text_faint()));
     });
 }
 
@@ -968,5 +1580,116 @@ fn pad_mark(ui: &egui::Ui, rect: egui::Rect, held: bool) {
             egui::Stroke::new(2.0, egui::Color32::WHITE),
             egui::StrokeKind::Outside,
         );
+    }
+}
+
+/// Room at the end of a mixer row for a lane's pan knob; the other sliders leave it empty so
+/// all of them end together.
+const PAN_SLOT: f32 = 32.0;
+
+/// Room left of a slider's end for its value, so every slider in the inspector ends at the
+/// same place.
+const VALUE_W: f32 = 56.0;
+
+/// The zoom levels the slider stops at.
+pub(super) const ZOOMS: [f32; 14] = [
+    0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5,
+];
+/// The ones the zoom menu lists.
+const COMMON_ZOOMS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// A label of fixed width, then its control.
+fn field_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(68.0, 22.0), egui::Sense::hover());
+        ui.painter().text(
+            r.left_center(),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.0),
+            text_muted(),
+        );
+        add(ui);
+    });
+}
+
+/// A mixer row: a lane colour bar, a name and a slider.
+fn mixer_row(ui: &mut egui::Ui, color: egui::Color32, name: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(68.0, 22.0), egui::Sense::hover());
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(r.left_center() + vec2(2.0, 0.0), vec2(4.0, 18.0)),
+            2.0,
+            color,
+        );
+        ui.painter().text(
+            r.left_center() + vec2(12.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            name,
+            egui::FontId::proportional(13.0),
+            text(),
+        );
+        add(ui);
+    });
+}
+
+/// The lane colours to pick from, and "Default".
+fn color_grid(ui: &mut egui::Ui, cfg: &numerals_model::LaneConfig) -> Option<Option<u8>> {
+    let mut picked = None;
+    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+    for row in lane_colors().chunks(5).enumerate() {
+        ui.horizontal(|ui| {
+            for (j, c) in row.1.iter().enumerate() {
+                let i = (row.0 * 5 + j) as u8;
+                let (r, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::click());
+                ui.painter().rect_filled(r.shrink(1.0), 4.0, *c);
+                if cfg.color == Some(i) || resp.hovered() {
+                    ui.painter().rect_stroke(
+                        r,
+                        5.0,
+                        egui::Stroke::new(1.5, text()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if resp.clicked() {
+                    picked = Some(Some(i));
+                    ui.close();
+                }
+            }
+        });
+    }
+    if ui
+        .add_enabled(cfg.color.is_some(), egui::Button::new("Default").small())
+        .clicked()
+    {
+        picked = Some(None);
+        ui.close();
+    }
+    picked
+}
+
+fn strip_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(surface_2())
+        .stroke(egui::Stroke::new(1.0, border()))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(6, 4))
+}
+
+/// Send a whole-number parameter from a slider drag as one host gesture.
+fn param_drag(
+    setter: &nice_plug::prelude::ParamSetter,
+    p: &nice_plug::prelude::IntParam,
+    r: &egui::Response,
+    value: i32,
+) {
+    if r.drag_started() || (r.changed() && !r.dragged()) {
+        setter.begin_set_parameter(p);
+    }
+    if r.changed() {
+        setter.set_parameter(p, value);
+    }
+    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+        setter.end_set_parameter(p);
     }
 }
