@@ -80,7 +80,7 @@ impl Snapshot {
             .iter()
             .map(|s| CompiledSection {
                 id: s.id.0,
-                len: s.len_ticks() as f64 / q,
+                len: s.play_len_ticks() as f64 / q,
                 beats_per_bar: s.beats_per_bar,
                 host_start: s.host_start,
                 play_mode: s.play_mode,
@@ -99,10 +99,10 @@ impl Snapshot {
                 melody: s
                     .melody
                     .iter()
-                    .filter(|n| n.start_tick < s.len_ticks() && n.length_ticks > 0)
+                    .filter(|n| n.start_tick < s.play_len_ticks() && n.length_ticks > 0)
                     .map(|n| CompiledNote {
                         start: n.start_tick as f64 / q,
-                        end: n.end_tick().min(s.len_ticks()) as f64 / q,
+                        end: n.end_tick().min(s.play_len_ticks()) as f64 / q,
                         key: melody_pitch(&s.key, n.step, n.alter),
                         velocity: n.velocity as f32 / 127.0,
                     })

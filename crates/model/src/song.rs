@@ -146,6 +146,26 @@ impl Section {
         self.bars * self.ticks_per_bar()
     }
 
+    /// How long the section plays: its length, less a last bar with nothing in it (no chord
+    /// and no note), which is the open bar left after a note is moved or deleted. Only the one
+    /// bar is left out, and a section always plays at least one bar.
+    pub fn play_len_ticks(&self) -> u32 {
+        let (len, tpb) = (self.len_ticks(), self.ticks_per_bar());
+        if self.bars < 2 {
+            return len;
+        }
+        let from = len - tpb;
+        let busy = self
+            .chords
+            .iter()
+            .any(|e| e.end_tick() > from && !matches!(e.content, Content::Rest))
+            || self
+                .melody
+                .iter()
+                .any(|n| n.end_tick() > from && n.length_ticks > 0);
+        if busy { len } else { from }
+    }
+
     /// Index of the event covering `tick`, if any.
     pub fn event_at(&self, tick: u32) -> Option<usize> {
         self.chords
@@ -546,6 +566,28 @@ fn section_name(index: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_empty_last_bar_does_not_play() {
+        let mut sec = Song::default().active().clone();
+        sec.bars = 4;
+        let tpb = sec.ticks_per_bar();
+        // Nothing at all: the last bar is left out, but only that one.
+        assert_eq!(sec.play_len_ticks(), 3 * tpb);
+        // A note in the last bar brings it back.
+        sec.add_note(MelodyNote {
+            start_tick: 3 * tpb,
+            length_ticks: 240,
+            step: 0,
+            alter: 0,
+            velocity: 90,
+        });
+        assert_eq!(sec.play_len_ticks(), 4 * tpb);
+        // One bar always plays.
+        sec.bars = 1;
+        sec.melody.clear();
+        assert_eq!(sec.play_len_ticks(), tpb);
+    }
+
     use super::*;
 
     #[test]

@@ -72,19 +72,19 @@ pub fn export(song: &Song, sections: &[usize], opts: &ExportOptions) -> Vec<u8> 
             }
         }
         for n in &sec.melody {
-            if n.start_tick >= sec.len_ticks() {
+            if n.start_tick >= sec.play_len_ticks() {
                 continue;
             }
             let k = melody_pitch(&sec.key, n.step, n.alter) + 12 * opts.melody_octave as i16;
             if let Ok(k) = u8::try_from(k)
                 && k <= 127
             {
-                let end = n.end_tick().min(sec.len_ticks());
+                let end = n.end_tick().min(sec.play_len_ticks());
                 lane_events[2].push((offset + n.start_tick, true, k, n.velocity));
                 lane_events[2].push((offset + end, false, k, 0));
             }
         }
-        offset += sec.len_ticks();
+        offset += sec.play_len_ticks();
     }
 
     let mut out = Vec::new();

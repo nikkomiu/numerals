@@ -23,7 +23,8 @@ number. Press it and drag to a section, then let go to open it, or click to open
 click one. The list opens with the open section over the button. While the list is open, drag
 a section up or down to reorder it (letting go outside the list cancels), and double-click one
 to rename it.
-- **Length** sets how many bars the section has, from 1 to 256.
+- **Length** sets how many bars the section has, from 1 to 256. A last bar with nothing in it (no chord and no note) is not played or exported, so
+  an empty bar left by moving or deleting the last note adds no silence.
 
 ## Key, meter and play mode
 
