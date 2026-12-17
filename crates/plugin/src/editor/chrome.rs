@@ -393,7 +393,7 @@ mod sys {
 #[cfg(all(feature = "standalone", target_os = "windows"))]
 mod sys {
     use raw_window_handle::RawWindowHandle;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
     use windows_sys::Win32::UI::Controls::MARGINS;
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};

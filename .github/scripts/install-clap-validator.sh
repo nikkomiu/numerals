@@ -19,7 +19,16 @@ mkdir -p "$dir"
 gh release download "$version" --repo free-audio/clap-validator --pattern "$pattern" --dir "$dir"
 
 cd "$dir"
-for z in *.zip; do unzip -q -o "$z"; done
+for z in *.zip; do
+  if command -v unzip > /dev/null; then
+    unzip -q -o "$z"
+  elif command -v 7z > /dev/null; then
+    7z x -y -bso0 "$z"
+  else
+    # Windows runners with Git Bash have neither unzip nor a zip-aware tar.
+    powershell -NoProfile -Command "Expand-Archive -Force -Path '$z' -DestinationPath ."
+  fi
+done
 # Some builds wrap the binary in a tarball inside the zip.
 find . -name '*.tar.gz' -exec tar -xzf {} \;
 
