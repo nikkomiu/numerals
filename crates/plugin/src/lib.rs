@@ -1,0 +1,381 @@
+//! Numerals: a CLAP plugin that builds chord progressions by scale degree and plays them to
+//! other tracks as MIDI.
+//!
+//! Threads: the editor owns edits and publishes immutable snapshots; the audio thread plays the
+//! newest snapshot and is the only thread that talks to the host's event queues. Playback never
+//! depends on the editor window.
+
+use nice_plug::prelude::*;
+use nice_plug_egui::{EguiEditorState, RepaintNotifier};
+use numerals_model::PlayMode;
+use numerals_sequencer::{
+    BlockInfo, HostTransport, MAX_INPUT_EVENTS, NoteOut, Sequencer, Snapshot,
+};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+pub mod app;
+mod editor;
+pub mod fonts;
+pub mod prefs;
+mod shared;
+mod synth;
+
+use shared::{
+    AUDITION_QUEUE, AuditionMsg, INPUT_QUEUE, InputMsg, Shared, SongState, SongStore, Status,
+};
+use synth::PreviewSynth;
+
+/// Host-visible, automatable parameters. Everything else is song state.
+#[derive(Params)]
+pub struct NumeralsParams {
+    #[id = "chord_oct"]
+    pub chord_octave: IntParam,
+    #[id = "bass_oct"]
+    pub bass_octave: IntParam,
+    #[id = "melody_oct"]
+    pub melody_octave: IntParam,
+    #[id = "velocity"]
+    pub velocity: IntParam,
+    #[id = "preview_vol"]
+    pub preview_volume: FloatParam,
+
+    /// The song, stored in the host project as versioned JSON.
+    #[persist = "song"]
+    pub song: SongState,
+
+    /// Which panels are shown, saved with the host project.
+    #[persist = "ui"]
+    pub ui: prefs::PrefsState,
+}
+
+impl NumeralsParams {
+    fn new(store: Arc<SongStore>, prefs: Arc<prefs::PrefsStore>) -> Self {
+        NumeralsParams {
+            chord_octave: IntParam::new("Chord octave", 0, IntRange::Linear { min: -2, max: 2 }),
+            bass_octave: IntParam::new("Bass octave", 0, IntRange::Linear { min: -2, max: 2 }),
+            melody_octave: IntParam::new("Melody octave", 0, IntRange::Linear { min: -2, max: 2 }),
+            velocity: IntParam::new("Velocity", 80, IntRange::Linear { min: 1, max: 127 }),
+            preview_volume: FloatParam::new(
+                "Preview volume",
+                util::db_to_gain(-12.0),
+                FloatRange::Skewed {
+                    min: util::db_to_gain(-60.0),
+                    max: util::db_to_gain(0.0),
+                    factor: FloatRange::gain_skew_factor(-60.0, 0.0),
+                },
+            )
+            .with_smoother(SmoothingStyle::Logarithmic(30.0))
+            .with_unit(" dB")
+            .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
+            .with_string_to_value(formatters::s2v_f32_gain_to_db()),
+            song: SongState(store),
+            ui: prefs::PrefsState(prefs),
+        }
+    }
+}
+
+/// Most audio-relevant note events per block (matches the sequencer's limit).
+const MAX_AUDIO_EVENTS: usize = numerals_sequencer::engine::MAX_BLOCK_EVENTS;
+
+pub struct Numerals {
+    params: Arc<NumeralsParams>,
+    shared: Arc<Shared>,
+    editor_state: Arc<EguiEditorState>,
+    repaint: RepaintNotifier,
+
+    snapshot_rx: triple_buffer::Output<Snapshot>,
+    audition_rx: rtrb::Consumer<AuditionMsg>,
+    input_tx: rtrb::Producer<InputMsg>,
+    /// MIDI input notes this block: (frame, on, key, velocity).
+    input_events: [(u32, bool, u8, f32); MAX_INPUT_EVENTS],
+    sequencer: Sequencer,
+    synth: PreviewSynth,
+    sample_rate: f32,
+    /// Events for the preview synth this block: (frame, on, key, channel, note id, velocity).
+    audio_events: [(u32, bool, u8, u8, i32, f32); MAX_AUDIO_EVENTS],
+    last_status: numerals_sequencer::Status,
+
+    editor: Option<editor::NumeralsEditor>,
+}
+
+impl Default for Numerals {
+    fn default() -> Self {
+        let (store, snapshot_rx) = SongStore::new();
+        let (audition_tx, audition_rx) = rtrb::RingBuffer::new(AUDITION_QUEUE);
+        let (input_tx, input_rx) = rtrb::RingBuffer::new(INPUT_QUEUE);
+        let prefs = Arc::new(prefs::PrefsStore::default());
+        let shared = Arc::new(Shared {
+            store: store.clone(),
+            status: Status::default(),
+            preview_playing: Default::default(),
+            audition_tx: parking_lot::Mutex::new(audition_tx),
+            held: Default::default(),
+            input_listen: Default::default(),
+            input_rx: parking_lot::Mutex::new(input_rx),
+            prefs: prefs.clone(),
+            standalone: Default::default(),
+        });
+        let params = Arc::new(NumeralsParams::new(store, prefs));
+        let editor_state = editor::default_state();
+        let repaint = RepaintNotifier::new();
+        let editor = Some(editor::NumeralsEditor::new(shared.clone(), params.clone()));
+        Numerals {
+            params,
+            shared,
+            editor_state,
+            repaint,
+            snapshot_rx,
+            audition_rx,
+            input_tx,
+            input_events: [(0, false, 0, 0.0); MAX_INPUT_EVENTS],
+            sequencer: Sequencer::new(),
+            synth: PreviewSynth::new(48_000.0),
+            sample_rate: 48_000.0,
+            audio_events: [(0, false, 0, 0, 0, 0.0); MAX_AUDIO_EVENTS],
+            last_status: Default::default(),
+            editor,
+        }
+    }
+}
+
+impl Plugin for Numerals {
+    const NAME: &'static str = "Numerals";
+    const VENDOR: &'static str = "Numerals contributors";
+    const URL: &'static str = env!("CARGO_PKG_REPOSITORY");
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: None,
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
+
+    const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
+    const MIDI_OUTPUT: MidiConfig = MidiConfig::Basic;
+
+    type Editor = nice_plug_egui::EguiEditor<editor::NumeralsEditor>;
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        let app = self.editor.take()?;
+        editor::create(self.editor_state.clone(), self.repaint.clone(), app)
+    }
+
+    fn activate(
+        &mut self,
+        _audio_io_layout: &AudioIOLayout,
+        buffer_config: &BufferConfig,
+        context: &mut impl ActivateContext<Self>,
+    ) -> bool {
+        if context.plugin_api() == PluginApi::Standalone
+            && !self.shared.standalone.swap(true, Ordering::AcqRel)
+        {
+            app::restore_session(&self.shared);
+        }
+        self.sample_rate = buffer_config.sample_rate;
+        self.synth.set_sample_rate(buffer_config.sample_rate);
+        true
+    }
+
+    fn reset(&mut self) {
+        self.synth.reset();
+        self.sequencer = Sequencer::new();
+    }
+
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        context: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
+        let frames = buffer.samples() as u32;
+
+        // Auditions from the editor.
+        while let Ok(msg) = self.audition_rx.pop() {
+            match msg {
+                AuditionMsg::Start { what, beats } => self.sequencer.audition_start(what, beats),
+                AuditionMsg::Stop => self.sequencer.audition_stop(),
+            }
+        }
+
+        // MIDI input: track held keys, echo through the melody lane, and keep for the editor.
+        let mut n_input = 0usize;
+        while let Some(event) = context.next_event() {
+            let (frame, on, key, vel) = match event {
+                NoteEvent::NoteOn {
+                    timing,
+                    key,
+                    velocity,
+                    ..
+                } => (timing, velocity > 0.0, key, velocity),
+                NoteEvent::NoteOff { timing, key, .. } => (timing, false, key, 0.0),
+                _ => continue,
+            };
+            // A wildcard key (any note) has no pitch to track.
+            let Some(key) = key.number() else { continue };
+            self.shared.held.set(key, on);
+            self.sequencer.input_note(frame, on, key, vel);
+            if n_input < MAX_INPUT_EVENTS {
+                self.input_events[n_input] = (frame, on, key, vel);
+                n_input += 1;
+            }
+        }
+
+        let snap = self.snapshot_rx.read();
+        let t = context.transport();
+        // The standalone wrapper reports a transport that always plays, so the app ignores it
+        // and runs from its own play button and tempo.
+        let host = if self.shared.standalone.load(Ordering::Relaxed) {
+            HostTransport::default()
+        } else {
+            HostTransport {
+                playing: t.playing,
+                tempo: t.tempo,
+                pos_beats: t.pos_beats(),
+                time_sig: match (t.time_sig_numerator, t.time_sig_denominator) {
+                    (Some(n), Some(d)) => Some((n, d)),
+                    _ => None,
+                },
+            }
+        };
+        let info = BlockInfo {
+            frames,
+            sample_rate: self.sample_rate as f64,
+            chord_octave: self.params.chord_octave.value() as i8,
+            bass_octave: self.params.bass_octave.value() as i8,
+            melody_octave: self.params.melody_octave.value() as i8,
+            velocity: self.params.velocity.value() as f32 / 127.0,
+            preview_playing: self.shared.preview_playing.load(Ordering::Relaxed),
+        };
+
+        let audio_events = &mut self.audio_events;
+        let mut n_audio = 0usize;
+        let status = self
+            .sequencer
+            .process(snap, &host, &info, &mut |e: NoteOut| {
+                if e.midi {
+                    send_note(context, &e);
+                }
+                if e.audio && n_audio < MAX_AUDIO_EVENTS {
+                    audio_events[n_audio] =
+                        (e.frame, e.on, e.key, e.channel, e.note_id, e.velocity);
+                    n_audio += 1;
+                }
+            });
+
+        // Render the preview synth, split at each event.
+        let gain = self.params.preview_volume.smoothed.next_step(frames);
+        let channels = buffer.as_slice();
+        for ch in channels.iter_mut() {
+            ch.fill(0.0);
+        }
+        if channels.len() >= 2 {
+            let (l, r) = channels.split_at_mut(1);
+            let (left, right) = (&mut *l[0], &mut *r[0]);
+            let mut pos = 0usize;
+            for &(frame, on, key, channel, id, vel) in &self.audio_events[..n_audio] {
+                let f = (frame as usize).min(frames as usize);
+                self.synth.render(left, right, pos, f, gain);
+                pos = f;
+                if on {
+                    self.synth.note_on(key, channel, id, vel);
+                } else {
+                    self.synth.note_off(key, channel, id);
+                }
+            }
+            self.synth.render(left, right, pos, frames as usize, gain);
+        }
+
+        // Input notes for the editor, placed in the active section.
+        if self.shared.input_listen.load(Ordering::Relaxed) {
+            let sec = snap.active_section();
+            let bpf = status.tempo / 60.0 / self.sample_rate as f64;
+            for &(frame, on, key, vel) in &self.input_events[..n_input] {
+                let beat = match (status.playing, status.section_beat, sec) {
+                    (true, Some(b), Some(sec)) => {
+                        let b = b + frame as f64 * bpf;
+                        match sec.play_mode {
+                            PlayMode::Loop => b.rem_euclid(sec.len),
+                            PlayMode::Once if b < sec.len => b,
+                            PlayMode::Once => f64::NAN,
+                        }
+                    }
+                    _ => f64::NAN,
+                };
+                let _ = self.input_tx.push(InputMsg {
+                    on,
+                    key,
+                    velocity: (vel * 127.0).round().clamp(1.0, 127.0) as u8,
+                    beat,
+                    section: sec.map_or(0, |s| s.id),
+                });
+            }
+        }
+
+        self.shared.status.store(&status);
+        if (status != self.last_status || n_input > 0) && self.editor_state.is_open() {
+            self.repaint.request_repaint();
+        }
+        self.last_status = status;
+
+        // Keep processing while silent: the sequence must run with no audio input.
+        ProcessStatus::KeepAlive
+    }
+
+    fn deactivate(&mut self) {
+        // Nothing can reach the host after deactivation; drop sounding notes so a restart is
+        // clean.
+        self.sequencer = Sequencer::new();
+        self.synth.reset();
+        self.shared.held.clear();
+    }
+}
+
+fn send_note<P: Plugin>(context: &mut impl ProcessContext<P>, e: &NoteOut) {
+    use nice_plug::midi::{Channel, Key, VoiceID};
+    let voice_id = VoiceID::ID(e.note_id);
+    let channel = Channel::Number(e.channel);
+    let key = Key::Number(e.key);
+    let event = if e.on {
+        NoteEvent::NoteOn {
+            timing: e.frame,
+            voice_id,
+            channel,
+            key,
+            velocity: e.velocity,
+        }
+    } else {
+        NoteEvent::NoteOff {
+            timing: e.frame,
+            voice_id,
+            channel,
+            key,
+            velocity: 0.0,
+        }
+    };
+    // A full host queue drops the event; nothing else can be done on the audio thread.
+    let _ = context.try_send_event(event);
+}
+
+impl ClapPlugin for Numerals {
+    const CLAP_ID: &'static str = "io.github.nikkomiu.numerals";
+    const CLAP_DESCRIPTION: Option<&'static str> =
+        Some("Build chord progressions by scale degree and play them to other tracks as MIDI");
+    const CLAP_MANUAL_URL: Option<&'static str> = Some(Self::URL);
+    const CLAP_SUPPORT_URL: Option<&'static str> = Some(Self::URL);
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::Instrument,
+        ClapFeature::Synthesizer,
+        ClapFeature::Stereo,
+        ClapFeature::Utility,
+    ];
+}
+
+nice_export_clap!(Numerals);

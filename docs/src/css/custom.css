@@ -1,0 +1,60 @@
+/* Purple primary scale (#6f42c1), matching the app. */
+:root {
+  --ifm-color-primary: #6f42c1;
+  --ifm-color-primary-dark: #643bae;
+  --ifm-color-primary-darker: #5e38a4;
+  --ifm-color-primary-darkest: #4e2e87;
+  --ifm-color-primary-light: #7c51c8;
+  --ifm-color-primary-lighter: #8359cb;
+  --ifm-color-primary-lightest: #9874d4;
+  --ifm-code-font-size: 92%;
+  --ifm-navbar-background-color: #ffffff;
+  --docusaurus-highlighted-code-line-bg: rgba(111, 66, 193, 0.1);
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #a98eda;
+  --ifm-color-primary-dark: #9a7bd4;
+  --ifm-color-primary-darker: #9271d1;
+  --ifm-color-primary-darkest: #7b54c7;
+  --ifm-color-primary-light: #b8a1e0;
+  --ifm-color-primary-lighter: #c0abe3;
+  --ifm-color-primary-lightest: #d6c8ec;
+  --ifm-background-color: #0f0e14;
+  --ifm-background-surface-color: #16141d;
+  --ifm-navbar-background-color: #16141d;
+  --ifm-footer-background-color: #0f0e14;
+  --docusaurus-highlighted-code-line-bg: rgba(169, 142, 218, 0.15);
+}
+
+.markdown img,
+.screenshot {
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  margin: 0.5rem 0 1.5rem;
+}
+
+kbd {
+  font-size: 0.85em;
+}
+
+.hero--numerals {
+  background: linear-gradient(135deg, #2c1a4d 0%, #432874 55%, #6f42c1 100%);
+  color: #fff;
+}
+
+.degree-row {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin: 1rem 0;
+}
+
+.degree-chip {
+  min-width: 3rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 8px;
+  color: #fff;
+  font-weight: 600;
+  text-align: center;
+}

@@ -1,0 +1,148 @@
+name: Release
+
+# Push a tag such as v0.2.0 (matching the workspace version) to build, validate, and publish the
+# plugin and the standalone app for Linux, macOS (universal), and Windows. Tags with a suffix (v0.2.0-beta.1) are
+# published as pre-releases.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CLAP_VALIDATOR_VERSION: "0.4.1"
+
+jobs:
+  check-version:
+    name: Check tag matches version
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Compare tag and Cargo.toml
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          crate="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [[ "$tag" != "$crate" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the workspace version $crate"
+            exit 1
+          fi
+          echo "version=$crate" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: check-version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+            asset: linux-x86_64
+          - name: macOS
+            os: macos-14
+            asset: macos-universal
+          - name: Windows
+            os: windows-latest
+            asset: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      ZIP_NAME: Numerals-${{ needs.check-version.outputs.version }}-${{ matrix.asset }}.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: .github/scripts/linux-deps.sh
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Bundle
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            cargo xtask bundle-universal numerals --release
+          else
+            cargo xtask bundle numerals --release
+          fi
+      - name: Install clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/install-clap-validator.sh "$CLAP_VALIDATOR_VERSION"
+      - name: Validate
+        run: clap-validator validate target/bundled/Numerals.clap
+      - name: Build the standalone app
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          mkdir -p dist/stage
+          case "$RUNNER_OS" in
+            macOS)
+              for t in x86_64-apple-darwin aarch64-apple-darwin; do
+                cargo build -p numerals-app --release --locked --target "$t"
+              done
+              lipo -create -output target/numerals-universal \
+                target/x86_64-apple-darwin/release/numerals \
+                target/aarch64-apple-darwin/release/numerals
+              .github/scripts/macos-app.sh target/numerals-universal dist/stage "$VERSION"
+              # Ad-hoc signature, so the bundle is consistent (release builds are not notarized).
+              codesign --force --deep --sign - dist/stage/Numerals.app
+              ;;
+            Windows)
+              cargo build -p numerals-app --release --locked
+              cp target/release/numerals.exe dist/stage/
+              ;;
+            *)
+              cargo build -p numerals-app --release --locked
+              cp target/release/numerals dist/stage/
+              ;;
+          esac
+      - name: Package
+        run: |
+          mkdir -p dist/stage
+          cp -R target/bundled/Numerals.clap dist/stage/
+          for f in LICENSE README.md crates/plugin/assets/fonts/OFL.txt; do
+            if [[ -f "$f" ]]; then cp "$f" dist/stage/; fi
+          done
+          cd dist/stage || exit 1
+          case "$RUNNER_OS" in
+            macOS) ditto -c -k --norsrc . "../$ZIP_NAME" ;;
+            Windows) pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../$ZIP_NAME" ;;
+            *) zip -r -q "../$ZIP_NAME" . ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: dist/${{ env.ZIP_NAME }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [check-version, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum *.zip > SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=(--title "Numerals $GITHUB_REF_NAME" --generate-notes --verify-tag)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"

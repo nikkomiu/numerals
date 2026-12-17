@@ -1,0 +1,8 @@
+/target
+.DS_Store
+
+# Docs site
+docs/node_modules/
+docs/build/
+docs/.docusaurus/
+docs/.cache-loader/

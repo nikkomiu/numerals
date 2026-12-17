@@ -1,0 +1,86 @@
+[package]
+name = "numerals"
+description = "Build chord progressions by scale degree and play them to other tracks as MIDI (CLAP)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+# Panic on any allocation in the audio thread. Enabled in debug CI builds.
+assert_process_allocs = ["nice-plug/assert_process_allocs"]
+# The standalone app (audio through cpal or JACK, MIDI through midir).
+standalone = [
+    "nice-plug/standalone",
+    "dep:cpal",
+    "dep:raw-window-handle",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+    "dep:windows-sys",
+    "dep:x11rb",
+    "dep:zbus",
+]
+
+[dependencies]
+numerals-theory.workspace = true
+numerals-model.workspace = true
+numerals-sequencer.workspace = true
+numerals-hooktheory.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+
+nice-plug = { version = "0.4.2", default-features = false, features = ["editor"] }
+nice-plug-egui = { version = "0.6.0", features = ["opengl"] }
+egui = "0.37"
+triple_buffer = "9"
+rtrb = "0.4"
+parking_lot = "0.12"
+cpal = { version = "0.18.2", optional = true }
+# Launchkey pads (plugin and app) and MIDI devices in the app.
+midir = "0.11"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+raw-window-handle = { version = "0.6", optional = true }
+
+# The standalone app's own window frame.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSGeometry", "NSString"] }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSApplication",
+    "NSGraphics",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSToolbar",
+    "NSView",
+    "NSWindow",
+] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", optional = true }
+# The global menu bar (com.canonical.dbusmenu).
+zbus = { version = "5", optional = true }
+
+[dev-dependencies]
+# The dbusmenu layout is unit-tested on every platform.
+zbus = "5"

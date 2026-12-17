@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/theory",
+    "crates/model",
+    "crates/sequencer",
+    "crates/hooktheory",
+    "crates/plugin",
+    "crates/app",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/nikkomiu/numerals"
+authors = ["nikkomiu"]
+rust-version = "1.95"
+
+[workspace.dependencies]
+numerals-theory = { path = "crates/theory" }
+numerals-model = { path = "crates/model" }
+numerals-sequencer = { path = "crates/sequencer" }
+numerals-hooktheory = { path = "crates/hooktheory" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = "none"

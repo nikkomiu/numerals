@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CLAP_VALIDATOR_VERSION: "0.4.1"
+
+jobs:
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux libraries
+        run: .github/scripts/linux-deps.sh
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --features numerals/assert_process_allocs -- -D warnings
+
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read rust-version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux libraries
+        run: .github/scripts/linux-deps.sh
+      - name: Check
+        run: cargo check --workspace --locked
+
+  test:
+    name: Test and validate (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+          - name: macOS
+            os: macos-14
+          - name: Windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: .github/scripts/linux-deps.sh
+      - name: Test
+        run: cargo test --workspace --locked
+      # A debug build that aborts if the audio thread allocates, so the validator's process
+      # tests also check the real-time rules.
+      - name: Bundle (allocation-checked)
+        run: cargo xtask bundle numerals --features assert_process_allocs
+      - name: Install clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/install-clap-validator.sh "$CLAP_VALIDATOR_VERSION"
+      - name: Validate
+        run: clap-validator validate target/bundled/Numerals.clap
