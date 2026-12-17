@@ -6,7 +6,8 @@
 //! state and panics with "RefCell already borrowed". Such calls go through here instead, and run
 //! once the frame has returned.
 
-/// Work queued by [`after_frame`] or [`dialog`].
+/// Work queued by [`after_frame`] or [`dialog`]. Only the macOS main-queue code needs the name.
+#[cfg(target_os = "macos")]
 pub type Job = Box<dyn FnOnce() + Send + 'static>;
 
 /// Run `job` on the main thread once the current frame has returned. Use it for work that must

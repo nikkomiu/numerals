@@ -155,7 +155,11 @@ impl Shortcut {
         })
     }
 
-    #[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+    // Only the macOS menu bar asks, and only in the app.
+    #[cfg_attr(
+        not(all(feature = "standalone", target_os = "macos")),
+        allow(dead_code)
+    )]
     /// Whether the macOS menu bar can carry it itself: ⌘ with a character key.
     pub fn native(&self) -> bool {
         self.cmd && !self.alt && self.function_key().is_none()
