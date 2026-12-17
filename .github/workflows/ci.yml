@@ -76,11 +76,6 @@ jobs:
         run: .github/scripts/linux-deps.sh
       - name: Test
         run: cargo test --workspace --locked
-      - name: TEMP show resource compiler output
-        if: runner.os == 'Windows' && always()
-        run: |
-          cargo clean -p numerals-app
-          cargo build -p numerals-app -vv 2>&1 | grep -E -A12 'Selected RC|RC Output|RC Error|numerals-app.*(stdout|warning)' | head -80 || true
       # A debug build that aborts if the audio thread allocates, so the validator's process
       # tests also check the real-time rules.
       - name: Bundle (allocation-checked)
