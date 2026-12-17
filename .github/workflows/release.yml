@@ -71,6 +71,9 @@ jobs:
       WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The icons that go into the app, installers and packages are stored in Git LFS.
+          lfs: true
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
