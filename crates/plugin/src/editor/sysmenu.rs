@@ -16,7 +16,10 @@ use std::sync::Mutex;
 static PENDING: Mutex<Vec<MenuCmd>> = Mutex::new(Vec::new());
 static REPAINT: Mutex<Option<RepaintNotifier>> = Mutex::new(None);
 
-#[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "standalone", any(target_os = "macos", target_os = "linux"))),
+    allow(dead_code)
+)]
 fn push(cmd: MenuCmd) {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(cmd);
     if let Some(r) = REPAINT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -26,7 +29,10 @@ fn push(cmd: MenuCmd) {
 
 /// A menu bar of the system's, once installed.
 pub struct SystemMenu {
-    #[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+    #[cfg_attr(
+        not(all(feature = "standalone", any(target_os = "macos", target_os = "linux"))),
+        allow(dead_code)
+    )]
     shown: Vec<Menu>,
     #[cfg(all(feature = "standalone", any(target_os = "macos", target_os = "linux")))]
     inner: imp::Inner,

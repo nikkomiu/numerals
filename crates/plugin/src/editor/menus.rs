@@ -8,7 +8,10 @@ use numerals_model::Song;
 /// Everything the menus can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
-#[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "standalone", any(target_os = "macos", target_os = "linux"))),
+    allow(dead_code)
+)]
 pub enum MenuCmd {
     NewSong = 1,
     OpenSong,
@@ -42,7 +45,10 @@ pub enum MenuCmd {
     ZoomReset,
 }
 
-#[cfg_attr(not(feature = "standalone"), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "standalone", any(target_os = "macos", target_os = "linux"))),
+    allow(dead_code)
+)]
 impl MenuCmd {
     pub const ALL: [MenuCmd; 30] = [
         MenuCmd::NewSong,

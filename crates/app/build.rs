@@ -6,8 +6,14 @@ fn main() {
     #[cfg(windows)]
     {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+            // An absolute path with forward slashes: rc.exe does not resolve a relative one the way
+            // the build script's working directory would suggest.
+            let icon =
+                std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default())
+                    .join("../../packaging/icons/numerals.ico");
+            let icon = std::path::PathBuf::from(icon.to_string_lossy().replace('\\', "/"));
             let mut res = winresource::WindowsResource::new();
-            res.set_icon("../../packaging/icons/numerals.ico")
+            res.set_icon(icon.to_str().expect("icon path is UTF-8"))
                 .set("ProductName", "Numerals")
                 .set("FileDescription", "Numerals")
                 .set("CompanyName", "Numerals contributors")
@@ -15,7 +21,7 @@ fn main() {
                 .set("InternalName", "numerals")
                 .set(
                     "LegalCopyright",
-                    "Copyright © the Numerals contributors. GPL-3.0-or-later.",
+                    "Copyright (C) the Numerals contributors. GPL-3.0-or-later.",
                 );
             if let Err(e) = res.compile() {
                 println!("cargo:warning=could not embed the Windows resources: {e}");
