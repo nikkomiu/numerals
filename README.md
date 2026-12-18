@@ -113,6 +113,21 @@ uploads the iOS app to TestFlight. Builds of `main` report a `-preview` version 
 (and iOS is skipped) until the signing secrets exist; see
 [`packaging/SIGNING.md`](packaging/SIGNING.md).
 
+## Support
+
+Numerals is free. If it's useful to you, you can
+[sponsor its development](https://github.com/sponsors/nikkomiu). For a license to use it in a
+closed-source product, open an issue.
+
+### Sponsors
+
+Thank you to everyone who sponsors Numerals. Nobody is listed yet.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Pull requests need agreement to the
+[Contributor License Agreement](CLA.md).
+
 ## Licence
 
 Numerals is free software under the GNU General Public License, version 3 or later

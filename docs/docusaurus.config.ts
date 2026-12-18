@@ -91,6 +91,7 @@ const config: Config = {
           items: [
             {label: 'GitHub', href: 'https://github.com/nikkomiu/numerals'},
             {label: 'Web app', href: 'pathname:///app/'},
+            {label: 'Sponsor', href: 'https://github.com/sponsors/nikkomiu'},
             {label: 'Releases', href: 'https://github.com/nikkomiu/numerals/releases'},
             {label: 'Issues', href: 'https://github.com/nikkomiu/numerals/issues'},
           ],
