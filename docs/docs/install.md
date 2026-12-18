@@ -6,7 +6,7 @@ title: Install
 
 Download the installer for your system from the
 [releases page](https://github.com/nikkomiu/numerals/releases). Each installs both the
-standalone app and the CLAP plugin.
+standalone app and the CLAP plugin, except where the table says otherwise.
 
 | System | File | What it does |
 |---|---|---|
@@ -15,11 +15,25 @@ standalone app and the CLAP plugin.
 | Debian, Ubuntu and derivatives | `numerals_<version>_amd64.deb` | `sudo apt install ./numerals_<version>_amd64.deb`. The app goes in `/usr/bin` with a menu entry, the plugin in `/usr/lib/clap`. |
 | Other Linux | `Numerals-<version>-linux-x86_64.tar.gz` | Unpack it and run `./install.sh` (for you: `~/.local/bin` and `~/.clap`) or `sudo ./install.sh --system` (for everyone). `./install.sh --uninstall` removes it. |
 | Linux, app only | `Numerals-<version>-x86_64.AppImage` | Make it executable and run it. The plugin is not in it. |
+| Android 8 or later (64-bit ARM), app only | `Numerals-<version>-android-arm64.apk` | Open it on your phone or tablet and allow installing from that source. It runs in landscape, and a long press is a right click. |
 
 There is also a zip for each system with the plugin (`Numerals.clap`) and the app, to install by
 hand. `SHA256SUMS.txt` on the release page lists checksums if you want to verify a download.
 
 After installing, rescan plugins in your DAW to find Numerals.
+
+To try Numerals without installing anything, open the [web app](pathname:///app/) in your browser.
+
+Builds for iPhone and iPad, and a sandboxed build for the Mac App Store (the app only, without
+the plugin), are being tested in TestFlight. They are not in the App Store yet.
+
+## Updating
+
+The app checks for a new release when it starts and tells you in the status bar. Open
+**Settings › Updates** to download it, then run the installer over your old copy; your settings
+and songs are kept. You can turn the check off on the same page, and check by hand from there.
+The plugin has the page too, without the check at start-up. **About Numerals** shows which
+version you have.
 
 ## Installing by hand
 
@@ -46,10 +60,9 @@ See [Standalone app](standalone.md) for picking audio and MIDI devices.
 
 :::note[First launch]
 
-Releases are not yet signed. On macOS, Apple has not notarized them, so macOS may refuse to
-open the installer or the app the first time. If it does, open **System Settings → Privacy &
-Security**, find the message about Numerals, and choose **Open Anyway**. On Windows, SmartScreen
-may warn about an unknown publisher: choose **More info → Run anyway**.
+The macOS installer and app are signed and notarized by Apple, so they open normally. The
+Windows and Linux downloads are not signed: on Windows, SmartScreen may warn about an unknown
+publisher. Choose **More info → Run anyway**.
 
 :::
 

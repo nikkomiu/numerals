@@ -16,7 +16,8 @@ It comes two ways:
   a bass line and a melody to other tracks as MIDI.
 - **A standalone app** with its own audio and MIDI settings, for sketching away from the DAW.
 
-Both have the same editor.
+Both have the same editor. The app is also available for Android, and you can try it in your
+browser as a [web app](pathname:///app/).
 
 ![The Numerals editor](/img/screenshots/overview.png)
 

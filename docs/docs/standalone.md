@@ -11,6 +11,19 @@ sketch progressions away from your DAW, then bring them in as MIDI or a song fil
 The app has no host to follow, so it is always unlinked: **Play** (or <kbd>Space</kbd>) plays the
 open section at the song tempo, and the **Starts at** setting is hidden.
 
+## The welcome screen
+
+![The welcome screen](/img/screenshots/welcome.png)
+
+The app opens on a welcome screen. **Restore last session** goes back to the song you were
+working on, **New session** starts a blank one, and **Open session…** opens a song file.
+**Recent projects** lists the songs you opened or saved lately. A released version also shows
+its release notes on the left, loaded from GitHub.
+
+Untick **Show this screen at start-up** to skip it, and bring it back at any time with
+**Window › Show welcome screen**. The release notes have their own switch under
+**Settings › Interface**.
+
 ## Menus
 
 On macOS the menus are in the menu bar at the top of the screen. The **Numerals** menu holds
@@ -18,6 +31,10 @@ On macOS the menus are in the menu bar at the top of the screen. The **Numerals*
 **View** shows and hides the panels: Melody lane <kbd>⌘1</kbd>, Piano and fretboard <kbd>⌘2</kbd>,
 Chord palette <kbd>⌘3</kbd> and Inspector <kbd>⌘4</kbd>, in the order of the buttons at the top
 right. The inspector's tabs have their own shortcuts, listed in the [keyboard reference](reference/keyboard.md).
+
+**About Numerals** shows the version (with a button to copy it, for bug reports), the license and
+links to these docs and the source. On Windows, and on Linux without a global menu bar, it is
+in the **Help** menu.
 
 On Linux, Numerals puts **File**, **Edit** and **View** in the desktop's global menu bar when it
 has one (as on KDE Plasma, or GNOME with an app-menu extension). Otherwise, and on Windows, they
@@ -39,6 +56,8 @@ around on the staff and lanes, if they move the wrong way for your mouse or trac
 
 **Palette chords** sets how you hear a chord in the palette before placing it: **Hover to
 hear**, **Right-click to hear**, or **Shift + hover to hear**. A click always places it.
+
+**Welcome screen** chooses whether it shows at start-up, and whether it includes release notes.
 
 **Octave names** sets the number of middle C in note names: **C4** (scientific pitch, the
 default), **C3** or **C5**, to match your DAW.

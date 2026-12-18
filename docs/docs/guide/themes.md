@@ -23,6 +23,9 @@ keep them.
 - **Grid shading**: how strongly the chord colours tint the melody grid.
 - **Animation speed**: 0 turns animations off, 2 is twice as fast.
 
+**Dark piano keys** draws the [piano](keys.md) in dark colours. It starts on when the theme's
+background is dark; switch it off for the usual white and black keys. It is saved with the theme.
+
 Below the knobs you can pick each colour:
 
 - **Chord colours**: one for each scale degree, 1 to 7. They colour the chord blocks, the

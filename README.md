@@ -32,9 +32,11 @@ Download the installer for your system from the
 | Windows (64-bit) | `Numerals-<version>-windows-x86_64-setup.exe` |
 | Debian and Ubuntu | `numerals_<version>_amd64.deb` |
 | Other Linux | `Numerals-<version>-linux-x86_64.tar.gz` (run `./install.sh`), or the AppImage (app only) |
+| Android (app only) | `Numerals-<version>-android-arm64.apk` |
 
-Each installs the app and the plugin. See [Install](docs/docs/install.md) for details,
-installing by hand, and first launch on unsigned builds.
+The desktop installers put in both the app and the plugin. See [Install](docs/docs/install.md)
+for details, installing by hand, updating, and the Windows first-launch warning. There is also a
+[web version](https://numerals.miu.guru/app/) to try in your browser.
 
 ## Build
 

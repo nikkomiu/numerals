@@ -9,7 +9,7 @@ fretboard (standard tuning, frets 0 to 15), and why each one is lit. Show or hid
 button at the top right, or **View › Piano and fretboard** (<kbd>⌘2</kbd>, <kbd>Ctrl+2</kbd>
 elsewhere).
 
-![The piano, with a chord under the cursor and the chord under the pointer ringed](/img/screenshots/keys-piano.png)
+![The piano, with a dot on each note under the cursor, in its lane's colour](/img/screenshots/keys-piano.png)
 
 ![The fretboard](/img/screenshots/keys-fretboard.png)
 
@@ -26,7 +26,8 @@ elsewhere).
 Lane colours are the ones in the [outputs](outputs.md#lane-colours): chords, bass and melody
 each have their own. When several lanes play the same key, it shows a dot for each: stacked on
 a black key, and two to a row on a white key (on the fretboard, as nested discs). The octave from middle C up is a shade lighter, and
-each C is labelled using your **Octave names** setting.
+each C is labelled using your **Octave names** setting. With a dark theme the piano has dark
+keys; **Dark piano keys** under [Settings › Theme](themes.md) changes that.
 
 ## The fretboard
 
