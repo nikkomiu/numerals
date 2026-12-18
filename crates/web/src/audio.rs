@@ -1,8 +1,78 @@
 //! The audio output: a cpal stream (Web Audio underneath) that asks the engine for each block.
+//!
+//! Browsers keep a page silent until the person has used it, and they are strict about where
+//! the audio is allowed to start: Safari and iOS only accept it from inside a real input event
+//! handler (not from an animation frame, where egui runs the app), and any browser may suspend
+//! the context again later (a tab put to sleep, an iPhone call). So the stream is created, and
+//! woken up again, from DOM event listeners on the window rather than from the app's frame.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};
 use numerals::embedded::Engine;
+use std::cell::RefCell;
+use std::rc::Rc;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
+
+/// The events browsers count as the person using the page. Several overlap on purpose: each
+/// browser accepts a different subset (Safari takes `touchend`, `click` and `keydown`; Chrome
+/// and Firefox take any of them).
+const GESTURES: [&str; 7] = [
+    "pointerdown",
+    "pointerup",
+    "mouseup",
+    "touchend",
+    "click",
+    "keydown",
+    "keyup",
+];
+
+/// Start the audio from the first click, touch or key, and keep it awake after that. The engine
+/// waits here until then.
+pub fn start_on_gesture(engine: Engine) -> Result<(), JsValue> {
+    let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
+    let gate = Rc::new(RefCell::new(Gate {
+        engine: Some(engine),
+        stream: None,
+    }));
+    for name in GESTURES {
+        let gate = gate.clone();
+        let listener = Closure::<dyn FnMut()>::new(move || gate.borrow_mut().on_gesture());
+        // Capture phase, so the editor cannot stop the event before it gets here.
+        window.add_event_listener_with_callback_and_bool(
+            name,
+            listener.as_ref().unchecked_ref(),
+            true,
+        )?;
+        // The listener lives as long as the page.
+        listener.forget();
+    }
+    Ok(())
+}
+
+struct Gate {
+    /// Waiting for the first gesture.
+    engine: Option<Engine>,
+    stream: Option<Stream>,
+}
+
+impl Gate {
+    fn on_gesture(&mut self) {
+        if let Some(engine) = self.engine.take() {
+            match start(engine) {
+                Ok(stream) => self.stream = Some(stream),
+                Err(e) => log::error!("no audio: {e}"),
+            }
+        } else if let Some(stream) = &self.stream {
+            // Playing again resumes a context the browser suspended or interrupted; one that is
+            // already running ignores it.
+            if let Err(e) = stream.play() {
+                log::warn!("audio resume: {e}");
+            }
+        }
+    }
+}
 
 /// The biggest block the engine is prepared for. A device that asks for more is fed in pieces.
 const MAX_BLOCK: usize = 4096;
