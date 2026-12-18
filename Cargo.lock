@@ -2506,7 +2506,7 @@ dependencies = [
 
 [[package]]
 name = "numerals"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cpal",
  "egui",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-android"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -2559,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "numerals",
  "winresource",
@@ -2567,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-hooktheory"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "keyring",
  "numerals-theory",
@@ -2581,7 +2581,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-model"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "numerals-theory",
  "serde",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-score"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "flate2",
  "numerals-model",
@@ -2602,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-sequencer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "midly",
  "numerals-model",
@@ -2612,7 +2612,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-theory"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "numerals-web"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "console_error_panic_hook",
  "cpal",
@@ -4857,7 +4857,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "nice-plug-xtask",
