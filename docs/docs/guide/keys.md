@@ -17,15 +17,15 @@ elsewhere).
 
 | Mark | Why the note is lit |
 |---|---|
-| Filled in a lane's colour | **Playhead**: it sounds now, while playing. **Cursor**: while stopped, it is in the chord or melody under the cursor. |
+| Dot in a lane's colour | **Playhead**: it sounds now, while playing. **Cursor**: while stopped, it is in the chord or melody under the cursor. |
 | Ringed in a lane's colour | **Selection**: it is in the selected chords or melody note. |
 | White dot | **MIDI in**: you are holding it on your MIDI keyboard. |
 | Pink ring | **Hovering the palette**: the chord under the pointer would play it. |
 | Green ring | **Hovering the staff or melody grid**: the chord block or melody row under the pointer would play it. |
 
 Lane colours are the ones in the [outputs](outputs.md#lane-colours): chords, bass and melody
-each have their own. When several lanes play the same key, the key shows each colour side by
-side (on the fretboard, as nested discs). The octave from middle C up is a shade lighter, and
+each have their own. When several lanes play the same key, it shows a dot for each: stacked on
+a black key, and two to a row on a white key (on the fretboard, as nested discs). The octave from middle C up is a shade lighter, and
 each C is labelled using your **Octave names** setting.
 
 ## The fretboard

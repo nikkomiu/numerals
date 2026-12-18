@@ -740,13 +740,39 @@ fn fills(m: u16, colors: &[Color32; 3]) -> Vec<Color32> {
         .collect()
 }
 
-/// Paint fills side by side in `r`.
-fn paint_fills(p: &Painter, r: Rect, fills: &[Color32], radius: f32) {
-    let n = fills.len() as f32;
-    for (i, c) in fills.iter().enumerate() {
-        let w = r.width() / n;
-        let seg = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height()));
-        p.rect_filled(seg, if n == 1.0 { radius } else { 0.0 }, *c);
+/// The dots on a piano key: a lane colour for each filled lane, then white for MIDI in.
+fn dots(m: u16, colors: &[Color32; 3]) -> Vec<Color32> {
+    let mut out = fills(m, colors);
+    if m & MIDI != 0 {
+        out.push(Color32::WHITE);
+    }
+    out
+}
+
+/// Where `n` dots of radius `r` go, in rows of up to `columns` stacked up from `bottom`. Each row
+/// is centred on `x`; the first row is the top one.
+fn dot_centres(n: usize, columns: usize, x: f32, bottom: f32, r: f32) -> Vec<Pos2> {
+    let step = 2.0 * r + DOT_GAP;
+    let rows = n.div_ceil(columns);
+    (0..n)
+        .map(|i| {
+            let (row, col) = (i / columns, i % columns);
+            let in_row = columns.min(n - row * columns);
+            pos2(
+                x + (col as f32 - (in_row - 1) as f32 / 2.0) * step,
+                bottom - r - (rows - 1 - row) as f32 * step,
+            )
+        })
+        .collect()
+}
+
+fn paint_dots(p: &Painter, centres: &[Pos2], dots: &[Color32], r: f32) {
+    for (c, col) in centres.iter().zip(dots) {
+        p.circle_filled(*c, r, *col);
+        // White would be lost on a light key without an edge.
+        if *col == Color32::WHITE {
+            p.circle_stroke(*c, r, Stroke::new(1.0, bg()));
+        }
     }
 }
 
@@ -766,9 +792,10 @@ fn rings(m: u16, colors: &[Color32; 3]) -> Vec<Color32> {
 }
 
 const PIANO_LABEL_H: f32 = 13.0;
-/// How much of a white key shows below the black keys: room for a lane's colour, the MIDI dot
-/// and the octave name.
+/// How much of a white key shows below the black keys: room for two rows of dots and the octave
+/// name.
 const PIANO_FRONT_H: f32 = 28.0;
+const DOT_GAP: f32 = 1.0;
 
 /// The rectangle of key `k` in a piano drawn into `area`.
 fn piano_rect(area: Rect, k: u8) -> Rect {
@@ -811,8 +838,9 @@ fn piano(
     let ww = area.width() / whites.len() as f32;
     let label_h = PIANO_LABEL_H;
     let bw = ww * 0.62;
-    let bh = area.height() - PIANO_FRONT_H;
     let rect_of = |k: u8| piano_rect(area, k);
+    // Small enough for two side by side on a white key, and two rows below the black keys.
+    let dot_r = ((ww - 3.0 - DOT_GAP) / 4.0).clamp(1.5, 3.0);
     let white_fill = Color32::from_rgb(0xE9, 0xE7, 0xEF);
     let black_fill = Color32::from_rgb(0x1A, 0x17, 0x22);
     // The octave from middle C up, a shade lighter, to find your place.
@@ -860,15 +888,6 @@ fn piano(
             );
         }
         let m = marks[k as usize];
-        let f = fills(m, colors);
-        if !f.is_empty() {
-            // Below the black keys, so the colour reads on every white key.
-            let lower = Rect::from_min_max(
-                pos2(r.min.x + 1.5, area.min.y + bh + 3.0),
-                pos2(r.max.x - 1.5, r.max.y - label_h - 1.0),
-            );
-            paint_fills(p, lower, &f, 2.0);
-        }
         if pressed == Some(k) {
             // Pushed down: a grey a little darker than the key, deepest at the front edge.
             let (top, bottom) = if shade(k) { (0.9, 0.74) } else { (0.88, 0.7) };
@@ -879,18 +898,10 @@ fn piano(
             vgradient(p, r.shrink2(vec2(0.0, 0.0)), grey(top), grey(bottom));
         }
         draw_rings(p, r.shrink(1.0), &rings(m, colors), 2.0);
-        if m & MIDI != 0 {
-            p.circle_filled(
-                pos2(r.center().x, r.max.y - label_h - 6.0),
-                (ww * 0.2).clamp(2.5, 4.0),
-                Color32::WHITE,
-            );
-            p.circle_stroke(
-                pos2(r.center().x, r.max.y - label_h - 6.0),
-                (ww * 0.2).clamp(2.5, 4.0),
-                Stroke::new(1.0, bg()),
-            );
-        }
+        // Below the black keys, so the dots read on every white key.
+        let d = dots(m, colors);
+        let at = dot_centres(d.len(), 2, r.center().x, r.max.y - label_h, dot_r);
+        paint_dots(p, &at, &d, dot_r);
         if k % 12 == 0 {
             let octave = (k as i32 / 12) - 5 + middle_c as i32;
             p.text(
@@ -946,10 +957,6 @@ fn piano(
             );
         }
         let m = marks[k as usize];
-        let f = fills(m, colors);
-        if !f.is_empty() {
-            paint_fills(p, r.shrink(1.5), &f, 2.0);
-        }
         if pressed == Some(k) {
             // Pushed down: a touch lighter than the key, brightest at the front edge.
             let lift = |c: Color32, d: u8| {
@@ -964,13 +971,10 @@ fn piano(
             vgradient(p, r, lift(base, 14 + d), lift(base, 40 + d));
         }
         draw_rings(p, r, &rings(m, colors), 1.5);
-        if m & MIDI != 0 {
-            p.circle_filled(
-                pos2(r.center().x, r.max.y - 6.0),
-                (bw * 0.25).clamp(2.0, 3.5),
-                Color32::WHITE,
-            );
-        }
+        let d = dots(m, colors);
+        let black_r = dot_r.min(bw / 2.0 - 1.0);
+        let at = dot_centres(d.len(), 1, r.center().x, r.max.y - 4.0, black_r);
+        paint_dots(p, &at, &d, black_r);
     }
 }
 
