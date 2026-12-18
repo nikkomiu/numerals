@@ -27,6 +27,7 @@ mod staff;
 mod sysmenu;
 pub mod theme;
 mod themes;
+mod updates;
 mod widgets;
 
 use crate::NumeralsParams;
@@ -174,6 +175,7 @@ pub struct NumeralsEditor {
     keys_hover: keyboard::Hovered,
     guitar: keyboard::GuitarState,
     sounds: sounds::SoundsUi,
+    updates: updates::UpdatesUi,
     print: print::PrintDialog,
     themes_ui: themes::ThemesUi,
     /// The theme the egui style was last built from.
@@ -283,6 +285,7 @@ impl NumeralsEditor {
             keys_hover: keyboard::Hovered::default(),
             guitar: keyboard::GuitarState::default(),
             sounds: sounds::SoundsUi::default(),
+            updates: updates::UpdatesUi::default(),
             print: print::PrintDialog::default(),
             themes_ui: themes::ThemesUi::default(),
             applied_theme: None,
@@ -812,6 +815,7 @@ impl NumeralsEditor {
             .poll(&mut self.message, &mut self.prefs.hooktheory_saved);
         self.sync_prefs(false);
         self.sync_sounds(ui.ctx());
+        self.sync_updates(ui.ctx());
         // The palette is per thread, and a host may move the editor to another one.
         theme::set_theme(&self.prefs.theme);
         if self.applied_theme.as_ref() != Some(&self.prefs.theme) {

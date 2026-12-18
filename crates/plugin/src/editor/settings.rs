@@ -29,6 +29,7 @@ pub enum Pane {
     Account,
     Controllers,
     Shortcuts,
+    Updates,
     Audio,
 }
 
@@ -42,6 +43,7 @@ impl Pane {
             Pane::Account => "Account",
             Pane::Controllers => "Controllers",
             Pane::Shortcuts => "Shortcuts",
+            Pane::Updates => "Updates",
             Pane::Audio => "Audio and MIDI",
         }
     }
@@ -54,6 +56,7 @@ impl Pane {
             Pane::Account => Icon::Account,
             Pane::Controllers => Icon::Midi,
             Pane::Shortcuts => Icon::Keys,
+            Pane::Updates => Icon::Down,
             Pane::Audio => Icon::Outputs,
         }
     }
@@ -107,6 +110,7 @@ impl NumeralsEditor {
                 Pane::Account,
                 Pane::Controllers,
                 Pane::Shortcuts,
+                Pane::Updates,
                 Pane::Audio,
             ]
         } else {
@@ -118,6 +122,7 @@ impl NumeralsEditor {
                 Pane::Account,
                 Pane::Controllers,
                 Pane::Shortcuts,
+                Pane::Updates,
             ]
         }
     }
@@ -161,6 +166,7 @@ impl NumeralsEditor {
         let prefs = &mut self.prefs;
         let library = &mut self.library;
         let sounds = &mut self.sounds;
+        let updates = &mut self.updates;
         let themes_ui = &mut self.themes_ui;
         let ht = &mut self.ht;
         let midi_ui = &mut self.midi_ui;
@@ -246,6 +252,7 @@ impl NumeralsEditor {
                             Pane::Shortcuts => {
                                 super::shortcuts_ui::shortcuts_pane(ui, prefs, sc_ui, standalone)
                             }
+                            Pane::Updates => super::updates::updates_pane(ui, prefs, updates, standalone),
                             Pane::Controllers => super::controllers::controllers_pane(
                                 ui, prefs, midi_ui, profiles, device,
                             ),

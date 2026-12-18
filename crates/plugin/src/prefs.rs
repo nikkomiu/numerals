@@ -161,6 +161,8 @@ pub struct UiPrefs {
     pub shortcuts: crate::shortcuts::ShortcutPrefs,
     /// How far the melody grid moves for each wheel step, as a multiple of a row.
     pub melody_scroll: f32,
+    /// The standalone app looks for a newer release on GitHub when it starts.
+    pub check_updates: bool,
 }
 
 impl Default for UiPrefs {
@@ -194,6 +196,7 @@ impl Default for UiPrefs {
             shortcuts: Default::default(),
             invert_scroll_y: false,
             melody_scroll: 0.35,
+            check_updates: true,
         }
     }
 }

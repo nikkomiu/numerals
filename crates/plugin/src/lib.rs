@@ -29,6 +29,7 @@ mod shared;
 pub mod shortcuts;
 mod soundfont;
 mod synth;
+pub mod update;
 
 use shared::{
     AUDITION_QUEUE, AuditionMsg, INPUT_QUEUE, InputMsg, Shared, SongState, SongStore, Status,
