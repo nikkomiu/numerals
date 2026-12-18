@@ -109,7 +109,7 @@ jobs:
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x "$RUNNER_TEMP/appimagetool"
           packaging/linux/build-appimage.sh target/release/numerals "$VERSION" dist "$RUNNER_TEMP/appimagetool"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: Numerals-linux-x86_64
           path: |
@@ -202,7 +202,7 @@ jobs:
         run: |
           packaging/macos/build-installer.sh dist/stage/Numerals.app \
             target/bundled/Numerals.clap "$VERSION" dist
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: Numerals-macos-universal
           path: |
@@ -295,7 +295,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
           Remove-Item $pfx
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: Numerals-windows-x86_64
           path: |
@@ -323,7 +323,7 @@ jobs:
           key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - name: Name the APK
         run: cp packaging/android/build/numerals.apk "Numerals-${{ needs.check-version.outputs.version }}-android-arm64.apk"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: Numerals-android-arm64
           path: Numerals-*.apk
@@ -410,7 +410,7 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Cache wasm-bindgen
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/wasm-bindgen
           key: wasm-bindgen-${{ steps.wbg.outputs.version }}
@@ -427,7 +427,7 @@ jobs:
           cp -R packaging/web/dist/. "dist/$NAME/"
           cp packaging/web/README.txt LICENSE "dist/$NAME/"
           (cd dist && zip -r "$NAME.zip" "$NAME")
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: Numerals-web
           path: dist/*.zip
@@ -440,7 +440,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
