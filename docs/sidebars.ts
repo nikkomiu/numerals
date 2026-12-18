@@ -25,6 +25,7 @@ const sidebars: SidebarsConfig = {
     },
     'standalone',
     'guide/themes',
+    'privacy',
     {
       type: 'category',
       label: 'Reference',
