@@ -70,11 +70,8 @@ impl NumeralsEditor {
         if self.welcome.is_none() {
             return;
         }
-        let want = if self.prefs.welcome_notes {
-            WIDE
-        } else {
-            NARROW
-        };
+        let notes = self.prefs.welcome_notes && crate::update::is_release();
+        let want = if notes { WIDE } else { NARROW };
         let screen = ctx.content_rect().size();
         let size = want.min(screen - vec2(40.0, 40.0));
         // Escape closes it, unless a dialog or popup above wants the key.
@@ -120,7 +117,7 @@ impl NumeralsEditor {
         let w = self.welcome.as_ref()?;
         let mut choice = None;
 
-        let right = if self.prefs.welcome_notes {
+        let right = if self.prefs.welcome_notes && crate::update::is_release() {
             let (left, right) = full.split_left_right_at_fraction(0.5);
             self.notes.load();
             let state = self.notes.state();

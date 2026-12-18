@@ -84,12 +84,6 @@ impl SystemMenu {
     pub fn handles_shortcuts(&self) -> bool {
         cfg!(target_os = "macos")
     }
-
-    /// Show the system's About panel, if it has one.
-    pub fn about(&self) {
-        #[cfg(all(feature = "standalone", target_os = "macos"))]
-        imp::about();
-    }
 }
 
 /// `raw-window-handle` is only a dependency of the standalone app; the plugin build sees a
@@ -321,16 +315,6 @@ mod imp {
 
             app.setMainMenu(Some(&bar));
         }
-    }
-
-    /// Shown after the frame: the panel takes focus from the editor window at once, and that
-    /// event must not arrive while egui is drawing.
-    pub fn about() {
-        super::super::defer::after_frame(|| {
-            if let Some(mtm) = MainThreadMarker::new() {
-                NSApplication::sharedApplication(mtm).orderFrontStandardAboutPanel(None);
-            }
-        });
     }
 }
 
@@ -740,8 +724,8 @@ mod tests {
     fn tree_has_menus_actions_and_no_double_separators() {
         let t = tree(&menus());
         assert_eq!(t.id, ROOT);
-        // File, Edit, View and Window.
-        assert_eq!(t.children.len(), 4);
+        // File, Edit, View, Window and Help.
+        assert_eq!(t.children.len(), 5);
         let file = &t.children[0];
         assert!(matches!(file.props[0], ("label", PropValue::Str(ref s)) if s == "File"));
         assert!(find(&t, MenuCmd::SaveSongAs as i32).is_some());
@@ -761,7 +745,7 @@ mod tests {
         assert_eq!(LayoutItem::SIGNATURE, "(ia{sv}av)");
         let t = tree(&menus());
         let full = layout(&t, -1, &[]);
-        assert_eq!(full.children.len(), 4);
+        assert_eq!(full.children.len(), 5);
         for c in &full.children {
             assert_eq!(c.value_signature(), "(ia{sv}av)");
         }

@@ -1,8 +1,9 @@
 name: Release
 
-# Push a tag such as v0.2.0 (matching the workspace version) to build, validate, and publish the
+# Push a tag such as v0.2.0 to build, validate, and publish the
 # plugin and the standalone app for Linux, macOS (universal), and Windows. Tags with a suffix
-# (v0.2.0-beta.1) are published as pre-releases.
+# (v0.2.0-beta.1) are published as pre-releases. The builds report the tag's version and the
+# commit (0.2.0+sha.1a2b3c4); Cargo.toml only holds a placeholder.
 #
 # Each platform gets a zip of the plugin and app plus installers: a .dmg holding a .pkg (macOS),
 # a setup .exe (Windows), and a .deb, a .tar.gz with install.sh, and an AppImage (Linux).
@@ -38,22 +39,20 @@ env:
 
 jobs:
   check-version:
-    name: Check tag matches version
+    name: Check the tag
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
       - id: v
-        name: Compare tag and Cargo.toml
+        name: Read the version from the tag
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          crate="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-          if [[ "$tag" != "$crate" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the workspace version $crate"
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a version tag such as v1.2.3 or v1.2.3-beta.1"
             exit 1
           fi
-          echo "version=$crate" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   linux:
     name: Linux
@@ -70,6 +69,8 @@ jobs:
         with:
           # The icons that go into the app, installers and packages are stored in Git LFS.
           lfs: true
+      - name: Set the version
+        run: .github/scripts/set-version.sh tag
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux libraries
@@ -136,6 +137,8 @@ jobs:
         with:
           # The icons that go into the app, installers and packages are stored in Git LFS.
           lfs: true
+      - name: Set the version
+        run: .github/scripts/set-version.sh tag
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-apple-darwin,aarch64-apple-darwin
@@ -223,6 +226,8 @@ jobs:
         with:
           # The icons that go into the app, installers and packages are stored in Git LFS.
           lfs: true
+      - name: Set the version
+        run: .github/scripts/set-version.sh tag
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test
@@ -307,6 +312,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           lfs: true
+      - name: Set the version
+        run: .github/scripts/set-version.sh tag
       - uses: ./.github/actions/android
         with:
           require-key: "true"
@@ -339,6 +346,9 @@ jobs:
         with:
           # The app icon is stored in Git LFS.
           lfs: true
+      - name: Set the version
+        if: env.IOS_CERTIFICATE_P12 != ''
+        run: .github/scripts/set-version.sh tag
       - uses: dtolnay/rust-toolchain@stable
         if: env.IOS_CERTIFICATE_P12 != ''
         with:
@@ -383,6 +393,11 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The About dialog's icon is stored in Git LFS.
+          lfs: true
+      - name: Set the version
+        run: .github/scripts/set-version.sh tag
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown

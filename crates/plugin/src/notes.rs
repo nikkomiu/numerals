@@ -2,7 +2,7 @@
 //! first time they are wanted and kept in one file in the app's folder, which the next
 //! version's notes overwrite.
 
-use crate::update::CURRENT;
+use crate::update::release_version;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -66,11 +66,14 @@ impl Notes {
 fn current(text: &str) -> Option<ReleaseNotes> {
     serde_json::from_str::<ReleaseNotes>(text)
         .ok()
-        .filter(|n| n.version == CURRENT)
+        .filter(|n| n.version == release_version())
 }
 
 fn url() -> String {
-    format!("https://api.github.com/repos/nikkomiu/numerals/releases/tags/v{CURRENT}")
+    format!(
+        "https://api.github.com/repos/nikkomiu/numerals/releases/tags/v{}",
+        release_version()
+    )
 }
 
 /// Turn GitHub's answer into notes and keep them.
@@ -85,7 +88,12 @@ fn finish(status: u16, body: &str) -> State {
     }
     match status {
         200 => {}
-        404 => return State::Failed(format!("Version {CURRENT} has no release on GitHub yet.")),
+        404 => {
+            return State::Failed(format!(
+                "Version {} has no release on GitHub yet.",
+                release_version()
+            ));
+        }
         403 | 429 => {
             return State::Failed("GitHub is limiting requests right now. Try again later.".into());
         }
@@ -95,7 +103,7 @@ fn finish(status: u16, body: &str) -> State {
         return State::Failed("GitHub's answer was not understood.".into());
     };
     let notes = ReleaseNotes {
-        version: CURRENT.into(),
+        version: release_version().into(),
         title: api.name.unwrap_or_default(),
         page: api.html_url,
         notes: api.body.unwrap_or_default(),
@@ -203,7 +211,7 @@ mod tests {
     #[test]
     fn only_this_versions_saved_notes_are_used() {
         let saved = |v: &str| format!(r#"{{"version":"{v}","title":"t","page":"p","notes":"n"}}"#);
-        assert!(current(&saved(CURRENT)).is_some());
+        assert!(current(&saved(release_version())).is_some());
         assert!(current(&saved("0.0.0")).is_none());
         assert!(current("{ junk").is_none());
     }

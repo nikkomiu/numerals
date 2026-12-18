@@ -104,10 +104,12 @@ Screenshots and other images are stored with [Git LFS](https://git-lfs.com); run
 
 ## Releases
 
-Push a tag that matches the workspace version, such as `v0.2.0`. The release workflow builds,
-tests and validates the plugin on Linux, macOS and Windows, builds the installers, and publishes
-them with checksums, and uploads the iOS app to TestFlight. Releases are unsigned (and iOS is
-skipped) until the signing secrets exist; see [`packaging/SIGNING.md`](packaging/SIGNING.md).
+Push a tag such as `v0.2.0`; there is no version to bump first. CI writes it into the builds with
+the commit (`0.2.0+sha.1a2b3c4`), builds, validates, and publishes the release with checksums, and
+uploads the iOS app to TestFlight. Builds of `main` report a `-preview` version and local builds
+`0.0.1-dev` (the placeholder in `Cargo.toml`); neither checks for updates. Releases are unsigned
+(and iOS is skipped) until the signing secrets exist; see
+[`packaging/SIGNING.md`](packaging/SIGNING.md).
 
 ## Licence
 

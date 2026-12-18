@@ -157,6 +157,9 @@ jobs:
         with:
           # The icon that goes into the APK is stored in Git LFS.
           lfs: true
+      - name: Set the preview version
+        if: github.ref == 'refs/heads/main'
+        run: .github/scripts/set-version.sh preview
       - uses: ./.github/actions/android
         with:
           dev: "true"

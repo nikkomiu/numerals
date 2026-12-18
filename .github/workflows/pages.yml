@@ -13,6 +13,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/pages.yml"
+      - ".github/scripts/set-version.sh"
   pull_request:
     paths:
       - "docs/**"
@@ -22,6 +23,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/pages.yml"
+      - ".github/scripts/set-version.sh"
   workflow_dispatch:
 
 permissions:
@@ -37,6 +39,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The About dialog's icon is stored in Git LFS.
+          lfs: true
+      - name: Set the preview version
+        if: github.ref == 'refs/heads/main'
+        run: .github/scripts/set-version.sh preview
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown

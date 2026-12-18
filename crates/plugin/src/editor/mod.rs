@@ -1,6 +1,7 @@
 //! The editor window. Keyboard-first: a chord is entered by pressing a number, and everything
 //! else is a modifier on that chord. The editor owns edits; playback never depends on it.
 
+mod about;
 mod blur;
 mod chrome;
 mod controllers;
@@ -236,6 +237,7 @@ pub struct NumeralsEditor {
     /// The start-up welcome screen has been shown (or is switched off).
     welcome_done: bool,
     notes: crate::notes::Notes,
+    about: about::About,
 }
 
 impl NumeralsEditor {
@@ -326,6 +328,7 @@ impl NumeralsEditor {
             ht: hooktheory::HtState::default(),
             welcome: None,
             welcome_done: false,
+            about: Default::default(),
             notes: Default::default(),
         }
     }
@@ -944,6 +947,7 @@ impl NumeralsEditor {
         self.welcome_ui(&ctx);
         self.text_dialog_ui(&ctx, &song);
         self.settings_ui(&ctx);
+        self.about_ui(&ctx);
         self.ht_sign_in_ui(&ctx);
         self.print_ui(&ctx, &song);
         self.keep_keys_while_dialog(&ctx);
@@ -1021,6 +1025,7 @@ impl NumeralsEditor {
     /// Whether a dialog other than the welcome screen is open.
     fn dialog_over_welcome(&self) -> bool {
         self.settings.is_some()
+            || self.about.open
             || self.close_prompt
             || self.print.open
             || self.text_dialog.open
