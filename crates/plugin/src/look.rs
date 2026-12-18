@@ -77,6 +77,8 @@ pub struct Theme {
     pub shading: f32,
     /// Animation speed: 0 turns animations off, 1 is normal, 2 twice as fast.
     pub animation: f32,
+    /// Draw the piano with dark keys instead of light ones.
+    pub dark_piano: bool,
 }
 
 const NUMERALS_CHORDS: [Rgb; 7] = [
@@ -125,6 +127,7 @@ impl Theme {
             overlay_opacity: 0.69,
             shading: 1.0,
             animation: 1.0,
+            dark_piano: false,
         }
     }
 

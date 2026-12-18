@@ -27,6 +27,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::prefs::KeysView;
+use crate::shared::AuditionMsg;
+use numerals_sequencer::Audition;
 
 /// Something hovered in the main area.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -498,12 +500,14 @@ impl NumeralsEditor {
         match self.prefs.keys_view {
             KeysView::Piano => {
                 let marks = self.keys_marks(song);
+                let pressed = self.piano_play(ui, area);
                 piano(
                     &ui.painter_at(area),
                     area,
                     &marks,
                     &colors,
                     self.prefs.middle_c,
+                    pressed,
                 )
             }
             KeysView::Guitar => {
@@ -524,6 +528,39 @@ impl NumeralsEditor {
                 self.guitar_info(ui, info, &view);
             }
         }
+    }
+
+    /// Play the piano with the mouse: press a key, or drag across keys. Returns the key held.
+    fn piano_play(&mut self, ui: &mut Ui, area: Rect) -> Option<u8> {
+        let id = egui::Id::unique("numerals_piano_play");
+        let resp = ui.interact(area, id, Sense::click_and_drag());
+        let held: Option<u8> = ui.data(|d| d.get_temp(id));
+        let down = resp.is_pointer_button_down_on();
+        let now = if down {
+            ui.input(|i| i.pointer.interact_pos())
+                .and_then(|p| piano_key_at(area, p))
+        } else {
+            None
+        };
+        if now != held {
+            match now {
+                Some(k) => {
+                    let oct = self.params.melody_octave.value() as i16;
+                    self.shared.audition(AuditionMsg::Start {
+                        what: Audition::Note(k as i16 - 12 * oct),
+                        beats: None,
+                    });
+                }
+                None => self.stop_audition(),
+            }
+            ui.data_mut(|d| match now {
+                Some(k) => {
+                    d.insert_temp(id, k);
+                }
+                None => d.remove::<u8>(id),
+            });
+        }
+        now
     }
 
     /// The column beside the neck: the chord, its shape, and arrows to step through shapes.
@@ -723,33 +760,71 @@ fn rings(m: u16, colors: &[Color32; 3]) -> Vec<Color32> {
     out
 }
 
-fn piano(p: &Painter, area: Rect, marks: &Marks, colors: &[Color32; 3], middle_c: i8) {
-    let whites: Vec<u8> = (LOWEST..=HIGHEST).filter(|k| !is_black(*k)).collect();
-    let ww = area.width() / whites.len() as f32;
-    let h = area.height();
-    let label_h = 13.0;
-    let key_h = h - label_h;
+const PIANO_LABEL_H: f32 = 13.0;
+
+/// The rectangle of key `k` in a piano drawn into `area`.
+fn piano_rect(area: Rect, k: u8) -> Rect {
+    let n_whites = (LOWEST..=HIGHEST).filter(|k| !is_black(*k)).count();
+    let ww = area.width() / n_whites as f32;
     let bw = ww * 0.62;
-    let bh = key_h * 0.6;
+    let bh = area.height() * 0.6;
     let white_x = |k: u8| -> f32 {
-        let i = whites.iter().position(|w| *w == k).unwrap_or(0);
+        let i = (LOWEST..k).filter(|w| !is_black(*w)).count();
         area.min.x + ww * i as f32
     };
-    let rect_of = |k: u8| -> Rect {
-        if is_black(k) {
-            let x = white_x(k + 1);
-            Rect::from_min_size(pos2(x - bw / 2.0, area.min.y), vec2(bw, bh))
-        } else {
-            Rect::from_min_size(pos2(white_x(k), area.min.y), vec2(ww, key_h))
-        }
-    };
-    let white_fill = Color32::from_rgb(0xD8, 0xD5, 0xE0);
+    if is_black(k) {
+        let x = white_x(k + 1);
+        Rect::from_min_size(pos2(x - bw / 2.0, area.min.y), vec2(bw, bh))
+    } else {
+        Rect::from_min_size(pos2(white_x(k), area.min.y), vec2(ww, area.height()))
+    }
+}
+
+/// The key under `pos`; black keys sit on top.
+fn piano_key_at(area: Rect, pos: Pos2) -> Option<u8> {
+    if !area.contains(pos) {
+        return None;
+    }
+    (LOWEST..=HIGHEST)
+        .filter(|k| is_black(*k))
+        .chain((LOWEST..=HIGHEST).filter(|k| !is_black(*k)))
+        .find(|k| piano_rect(area, *k).contains(pos))
+}
+
+fn piano(
+    p: &Painter,
+    area: Rect,
+    marks: &Marks,
+    colors: &[Color32; 3],
+    middle_c: i8,
+    pressed: Option<u8>,
+) {
+    let whites: Vec<u8> = (LOWEST..=HIGHEST).filter(|k| !is_black(*k)).collect();
+    let ww = area.width() / whites.len() as f32;
+    let label_h = PIANO_LABEL_H;
+    let bw = ww * 0.62;
+    let bh = area.height() * 0.6;
+    let rect_of = |k: u8| piano_rect(area, k);
+    let white_fill = Color32::from_rgb(0xE9, 0xE7, 0xEF);
     let black_fill = Color32::from_rgb(0x1A, 0x17, 0x22);
     // The octave from middle C up, a shade lighter, to find your place.
     let shade = |k: u8| (60..72).contains(&k);
+    let dark = dark_piano();
+    let rgb = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    let black_base = |k: u8| match (dark, shade(k)) {
+        (true, true) => rgb(0x24222D),
+        (true, false) => rgb(0x15141B),
+        (false, true) => rgb(0x2A2634),
+        (false, false) => black_fill,
+    };
     for &k in &whites {
         let r = rect_of(k).shrink2(vec2(0.5, 0.0));
-        let base = if shade(k) { Color32::WHITE } else { white_fill };
+        let base = match (dark, shade(k)) {
+            (true, true) => rgb(0x4A4957),
+            (true, false) => rgb(0x3D3C48),
+            (false, true) => Color32::WHITE,
+            (false, false) => white_fill,
+        };
         p.rect_filled(
             r,
             egui::CornerRadius {
@@ -760,25 +835,50 @@ fn piano(p: &Painter, area: Rect, marks: &Marks, colors: &[Color32; 3], middle_c
             },
             base,
         );
+        if dark {
+            // A soft sheen from the back of the key, and a darker gap beside the next key.
+            let lift = |d: u8| {
+                Color32::from_rgb(
+                    base.r().saturating_add(d),
+                    base.g().saturating_add(d),
+                    base.b().saturating_add(d + 2),
+                )
+            };
+            let body = Rect::from_min_max(r.min, pos2(r.max.x, r.max.y - 3.0));
+            vgradient(p, body, lift(10), base);
+            p.line_segment(
+                [pos2(r.max.x, r.min.y), pos2(r.max.x, r.max.y - 2.0)],
+                Stroke::new(1.0, rgb(0x1C1B23)),
+            );
+        }
         let m = marks[k as usize];
         let f = fills(m, colors);
         if !f.is_empty() {
             // Below the black keys, so the colour reads on every white key.
             let lower = Rect::from_min_max(
                 pos2(r.min.x + 1.5, area.min.y + bh + 3.0),
-                pos2(r.max.x - 1.5, r.max.y - 2.0),
+                pos2(r.max.x - 1.5, r.max.y - label_h - 1.0),
             );
             paint_fills(p, lower, &f, 2.0);
+        }
+        if pressed == Some(k) {
+            // Pushed down: a grey a little darker than the key, deepest at the front edge.
+            let (top, bottom) = if shade(k) { (0.9, 0.74) } else { (0.88, 0.7) };
+            let grey = |f: f32| {
+                let v = (base.r() as f32 * f).round() as u8;
+                Color32::from_rgb(v, v, (v as f32 * 1.03).min(255.0) as u8)
+            };
+            vgradient(p, r.shrink2(vec2(0.0, 0.0)), grey(top), grey(bottom));
         }
         draw_rings(p, r.shrink(1.0), &rings(m, colors), 2.0);
         if m & MIDI != 0 {
             p.circle_filled(
-                pos2(r.center().x, r.max.y - 7.0),
+                pos2(r.center().x, r.max.y - label_h - 6.0),
                 (ww * 0.2).clamp(2.5, 4.0),
                 Color32::WHITE,
             );
             p.circle_stroke(
-                pos2(r.center().x, r.max.y - 7.0),
+                pos2(r.center().x, r.max.y - label_h - 6.0),
                 (ww * 0.2).clamp(2.5, 4.0),
                 Stroke::new(1.0, bg()),
             );
@@ -786,11 +886,16 @@ fn piano(p: &Painter, area: Rect, marks: &Marks, colors: &[Color32; 3], middle_c
         if k % 12 == 0 {
             let octave = (k as i32 / 12) - 5 + middle_c as i32;
             p.text(
-                pos2(r.center().x, area.max.y - label_h / 2.0 + 1.0),
+                pos2(r.center().x, r.max.y - label_h / 2.0 - 0.5),
                 egui::Align2::CENTER_CENTER,
                 format!("C{octave}"),
                 egui::FontId::proportional(9.5),
-                if k == 60 { text() } else { text_faint() },
+                match (dark, k == 60) {
+                    (true, true) => rgb(0xE8E5F2),
+                    (true, false) => rgb(0x8C899C),
+                    (false, true) => Color32::from_rgb(0x3E, 0x3A, 0x4C),
+                    (false, false) => Color32::from_rgb(0xA6, 0xA2, 0xB4),
+                },
             );
         }
     }
@@ -804,16 +909,51 @@ fn piano(p: &Painter, area: Rect, marks: &Marks, colors: &[Color32; 3], middle_c
                 sw: 2,
                 se: 2,
             },
-            if shade(k) {
-                Color32::from_rgb(0x2A, 0x26, 0x34)
-            } else {
-                black_fill
-            },
+            black_base(k),
         );
+        if dark {
+            // A bevel: a light top edge fading down, and a lit lip at the front.
+            let b = black_base(k);
+            let up = |c: Color32, d: u8| {
+                Color32::from_rgb(
+                    c.r().saturating_add(d),
+                    c.g().saturating_add(d),
+                    c.b().saturating_add(d + 2),
+                )
+            };
+            let inner = r.shrink2(vec2(1.0, 0.0));
+            vgradient(
+                p,
+                Rect::from_min_max(inner.min, pos2(inner.max.x, r.max.y - 4.0)),
+                up(b, 16),
+                b,
+            );
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(inner.min.x, r.max.y - 4.0),
+                    pos2(inner.max.x, r.max.y - 1.0),
+                ),
+                1.0,
+                up(b, 30),
+            );
+        }
         let m = marks[k as usize];
         let f = fills(m, colors);
         if !f.is_empty() {
             paint_fills(p, r.shrink(1.5), &f, 2.0);
+        }
+        if pressed == Some(k) {
+            // Pushed down: a touch lighter than the key, brightest at the front edge.
+            let lift = |c: Color32, d: u8| {
+                Color32::from_rgb(
+                    c.r().saturating_add(d),
+                    c.g().saturating_add(d),
+                    c.b().saturating_add(d),
+                )
+            };
+            let base = black_base(k);
+            let d = if dark { 10 } else { 0 };
+            vgradient(p, r, lift(base, 14 + d), lift(base, 40 + d));
         }
         draw_rings(p, r, &rings(m, colors), 1.5);
         if m & MIDI != 0 {
@@ -824,6 +964,24 @@ fn piano(p: &Painter, area: Rect, marks: &Marks, colors: &[Color32; 3], middle_c
             );
         }
     }
+}
+
+/// Fill `r` with a vertical gradient from `top` to `bottom`.
+fn vgradient(p: &Painter, r: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let v = |pos: Pos2, color: Color32| egui::epaint::Vertex {
+        pos,
+        uv: egui::epaint::WHITE_UV,
+        color,
+    };
+    mesh.vertices = vec![
+        v(r.left_top(), top),
+        v(r.right_top(), top),
+        v(r.right_bottom(), bottom),
+        v(r.left_bottom(), bottom),
+    ];
+    mesh.indices = vec![0, 1, 2, 0, 2, 3];
+    p.add(egui::Shape::mesh(mesh));
 }
 
 fn draw_rings(p: &Painter, r: Rect, rings: &[Color32], w: f32) {

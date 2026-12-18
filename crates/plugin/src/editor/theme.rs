@@ -37,6 +37,7 @@ pub struct Palette {
     overlay_opacity: f32,
     shading: f32,
     animation: f32,
+    dark_piano: bool,
 }
 
 /// Saturation and brightness, in HSV.
@@ -126,6 +127,7 @@ impl Palette {
             overlay_opacity: t.overlay_opacity.clamp(0.3, 1.0),
             shading: t.shading.clamp(0.0, 2.0),
             animation: t.animation.clamp(0.0, 2.0),
+            dark_piano: t.dark_piano,
         }
     }
 }
@@ -215,6 +217,10 @@ pub fn lane_colors() -> [Color32; 10] {
 /// The inspector's fill: more solid than other glass, so what is behind it shows less.
 pub fn inspector_alpha() -> u8 {
     ((1.0 - (1.0 - pal().overlay_opacity) * 0.5) * 255.0).round() as u8
+}
+/// Whether the piano is drawn with dark keys.
+pub fn dark_piano() -> bool {
+    pal().dark_piano
 }
 /// Scale a shading alpha by the theme's shading strength.
 pub fn shade(alpha: u8) -> u8 {

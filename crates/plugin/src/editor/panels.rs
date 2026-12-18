@@ -1034,9 +1034,16 @@ impl NumeralsEditor {
                         } else {
                             format!("{o:+}")
                         };
-                        if widgets::stepper(ui, &mut o, -2..=2, 120.0, &label)
-                            .on_hover_text("Octave shift")
-                            .changed()
+                        if widgets::stepper(
+                            ui,
+                            &mut o,
+                            -2..=2,
+                            // The stepper adds 44 for its value; fit whatever room is left.
+                            (ui.available_width() - 44.0).clamp(60.0, 120.0),
+                            &label,
+                        )
+                        .on_hover_text("Octave shift")
+                        .changed()
                         {
                             setter.begin_set_parameter(octave);
                             setter.set_parameter(octave, o);

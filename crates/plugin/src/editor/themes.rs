@@ -469,6 +469,8 @@ pub(super) fn theme_pane(ui: &mut egui::Ui, theme: &mut Theme, st: &mut ThemesUi
                         );
                     }
                 });
+                ui.add_space(6.0);
+                widgets::switch(ui, &mut theme.dark_piano, "Dark piano keys");
             });
             ui.add_space(14.0);
 
