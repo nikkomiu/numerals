@@ -96,3 +96,19 @@ jobs:
           packaging/linux/build-deb.sh target/debug/numerals target/bundled/Numerals.clap 0.0.0 dist
           packaging/linux/build-tarball.sh target/debug/numerals target/bundled/Numerals.clap 0.0.0 dist
           dpkg-deb --contents dist/numerals_0.0.0_amd64.deb
+
+  android:
+    name: Build the Android app
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The icon that goes into the APK is stored in Git LFS.
+          lfs: true
+      - uses: ./.github/actions/android
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Numerals-android-debug-signed
+          path: packaging/android/build/numerals.apk
+          if-no-files-found: error
+          retention-days: 7

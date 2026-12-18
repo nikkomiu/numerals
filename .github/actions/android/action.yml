@@ -1,0 +1,55 @@
+name: Build the Android app
+description: Builds packaging/android/build/numerals.apk (needs the repository checked out, with Git LFS).
+inputs:
+  keystore:
+    description: Base64 of a release keystore. Without it the APK is signed with a throwaway debug key.
+    default: ""
+  keystore-password:
+    description: The keystore's password.
+    default: ""
+  key-alias:
+    description: The signing key's alias.
+    default: ""
+  key-password:
+    description: The signing key's password.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: "17"
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android
+    - uses: Swatinem/rust-cache@v2
+    - name: Install the Android SDK pieces
+      shell: bash
+      run: |
+        sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+        mgr="$sdk/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$mgr" --licenses >/dev/null || true
+        "$mgr" "ndk;27.2.12479018" "build-tools;36.0.0" "platforms;android-37.0" >/dev/null
+        echo "ANDROID_NDK_HOME=$sdk/ndk/27.2.12479018" >> "$GITHUB_ENV"
+    - name: Install cargo-ndk
+      shell: bash
+      run: cargo install cargo-ndk --locked
+    - name: Build the APK
+      shell: bash
+      env:
+        KEYSTORE_B64: ${{ inputs.keystore }}
+        NUMERALS_ANDROID_KEYSTORE_PASSWORD: ${{ inputs.keystore-password }}
+        NUMERALS_ANDROID_KEY_ALIAS: ${{ inputs.key-alias }}
+        NUMERALS_ANDROID_KEY_PASSWORD: ${{ inputs.key-password }}
+      run: |
+        if [[ -n "$KEYSTORE_B64" ]]; then
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          export NUMERALS_ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+        else
+          # No release key: build.sh makes a debug keystore, as on a developer's machine.
+          unset NUMERALS_ANDROID_KEYSTORE_PASSWORD NUMERALS_ANDROID_KEY_ALIAS NUMERALS_ANDROID_KEY_PASSWORD
+        fi
+        packaging/android/build.sh
+        rm -f "$RUNNER_TEMP/release.keystore"

@@ -53,6 +53,9 @@ command -v cargo-ndk >/dev/null || { echo "missing: cargo-ndk (cargo install car
 command -v javac >/dev/null || { echo "missing: a JDK (javac)" >&2; exit 1; }
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
+# 0.1.1 -> 101: Android needs a number that goes up with every release.
+IFS=. read -r v_major v_minor v_patch <<<"${version%%[-+]*}"
+version_code=$((v_major * 10000 + v_minor * 100 + v_patch))
 
 rm -rf "$out"
 mkdir -p "$out"/{libs,classes,res/drawable,dex}
@@ -70,7 +73,7 @@ javac --release 11 -classpath "$android_jar" -d "$out/classes" "$here"/java/io/g
 
 echo "==> resources and manifest"
 cp "$root/packaging/icons/png/numerals-256.png" "$out/res/drawable/icon.png"
-sed "s/@VERSION@/$version/" "$here/AndroidManifest.xml" > "$out/AndroidManifest.xml"
+sed -e "s/@VERSION@/$version/" -e "s/@VERSION_CODE@/$version_code/" "$here/AndroidManifest.xml" > "$out/AndroidManifest.xml"
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
 "$tools/aapt2" link -o "$out/base.apk" -I "$android_jar" --manifest "$out/AndroidManifest.xml" \
   --min-sdk-version 26 --target-sdk-version 34 "$out/res.zip"
@@ -86,15 +89,20 @@ rm -f "$stage"/lib/*/libnumerals.so
 (cd "$stage" && zip -q -r -0 "$out/base.apk" lib && zip -q "$out/base.apk" classes.dex)
 "$tools/zipalign" -f -p 4 "$out/base.apk" "$out/aligned.apk"
 
+# A release key comes from NUMERALS_ANDROID_KEYSTORE with its _KEYSTORE_PASSWORD, _KEY_ALIAS
+# and _KEY_PASSWORD; otherwise the debug key.
+store_pass="${NUMERALS_ANDROID_KEYSTORE_PASSWORD:-android}"
+key_alias="${NUMERALS_ANDROID_KEY_ALIAS:-androiddebugkey}"
+key_pass="${NUMERALS_ANDROID_KEY_PASSWORD:-$store_pass}"
 keystore="${NUMERALS_ANDROID_KEYSTORE:-$HOME/.android/debug.keystore}"
 if [[ ! -f "$keystore" ]]; then
   mkdir -p "$(dirname "$keystore")"
-  keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
+  keytool -genkeypair -keystore "$keystore" -storepass "$store_pass" -keypass "$store_pass" \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null
 fi
-"$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey --out "$out/numerals.apk" "$out/aligned.apk"
+"$tools/apksigner" sign --ks "$keystore" --ks-pass "pass:$store_pass" --key-pass "pass:$key_pass" \
+  --ks-key-alias "$key_alias" --out "$out/numerals.apk" "$out/aligned.apk"
 "$tools/apksigner" verify "$out/numerals.apk"
 echo "built $out/numerals.apk ($(du -h "$out/numerals.apk" | cut -f1))"
 

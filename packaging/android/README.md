@@ -38,3 +38,7 @@ Files are written to the app's private `files/exports` folder first and shared f
 - Audio plays through the phone (the built-in preview sounds and sound packs). There is no MIDI output to other apps, and USB MIDI controllers are not used.
 - Print, PDF and MusicXML export are not wired up.
 - Keyboard shortcuts work only with a hardware keyboard attached.
+
+## CI and releases
+
+CI builds the APK on every push (the `android` job, kept as a workflow artifact for a week). A release tag builds it again and attaches `Numerals-<version>-android-arm64.apk` to the GitHub release. Release builds are signed with the debug key unless the repository has the secrets `ANDROID_KEYSTORE` (base64 of a keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep the same key from release to release, since Android only updates an app that is signed with the key it was installed with.
