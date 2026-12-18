@@ -581,11 +581,40 @@ fn muting_a_lane_releases_and_silences_it() {
     let mut h = Host::new(&s);
     h.run_until_sample(3 * BLOCK as u64);
     assert!(h.seq.sounding_count() > 0);
-    h.info.muted = [true, true, true];
+    h.info.muted = [true; 4];
     h.block();
     assert_eq!(h.seq.sounding_count(), 0);
     let n = h.log.len();
     h.run_until_sample(beat_sample(10.0, 120.0));
     assert_eq!(h.log.len(), n, "a muted lane plays nothing");
     check_no_hangs(&h.log, true);
+}
+
+#[test]
+fn the_piano_plays_through_its_own_lane_or_the_one_it_is_routed_to() {
+    use numerals_model::Lane;
+    for route in [None, Some(Lane::Bass), Some(Lane::Melody)] {
+        let mut song = numerals_model::Song {
+            piano_route: route,
+            ..Default::default()
+        };
+        // The bass lane is off by default; turn it on so the route can be heard.
+        song.lane_mut(Lane::Bass).midi_out = true;
+        let snap = numerals_sequencer::Snapshot::compile(&song, 1);
+        let mut seq = numerals_sequencer::Sequencer::new();
+        let info = numerals_sequencer::BlockInfo {
+            frames: 64,
+            bass_octave: 1,
+            melody_octave: 1,
+            ..Default::default()
+        };
+        seq.audition_start(Audition::Piano(60), None);
+        let mut out = Vec::new();
+        seq.process(&snap, &Default::default(), &info, &mut |e| out.push(e));
+        let lane = route.unwrap_or(Lane::Piano);
+        assert_eq!(out.len(), 1);
+        // The pressed key sounds as it is, whatever the lane's octave.
+        assert_eq!((out[0].lane, out[0].key), (lane, 60));
+        assert_eq!(out[0].channel, song.lane(lane).channel - 1);
+    }
 }

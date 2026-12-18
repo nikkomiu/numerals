@@ -67,6 +67,8 @@ pub struct NumeralsParams {
     pub bass_level: FloatParam,
     #[id = "melody_lvl"]
     pub melody_level: FloatParam,
+    #[id = "piano_lvl"]
+    pub piano_level: FloatParam,
     /// A muted lane plays nothing, on MIDI or in the preview.
     #[id = "chord_mute"]
     pub chord_mute: BoolParam,
@@ -74,6 +76,8 @@ pub struct NumeralsParams {
     pub bass_mute: BoolParam,
     #[id = "melody_mute"]
     pub melody_mute: BoolParam,
+    #[id = "piano_mute"]
+    pub piano_mute: BoolParam,
 
     /// The song, stored in the host project as versioned JSON.
     #[persist = "song"]
@@ -147,9 +151,11 @@ impl NumeralsParams {
             chord_level: lane_level("Chords level"),
             bass_level: lane_level("Bass level"),
             melody_level: lane_level("Melody level"),
+            piano_level: lane_level("Piano level"),
             chord_mute: BoolParam::new("Chords mute", false),
             bass_mute: BoolParam::new("Bass mute", false),
             melody_mute: BoolParam::new("Melody mute", false),
+            piano_mute: BoolParam::new("Piano mute", false),
             song: SongState(store),
             ui: prefs::PrefsState(prefs),
         }
@@ -297,6 +303,7 @@ impl Numerals {
                 self.params.chord_mute.value(),
                 self.params.bass_mute.value(),
                 self.params.melody_mute.value(),
+                self.params.piano_mute.value(),
             ],
         };
 
@@ -328,6 +335,7 @@ impl Numerals {
         lane_gains[0] *= self.params.chord_level.smoothed.next_step(frames);
         lane_gains[1] *= self.params.bass_level.smoothed.next_step(frames);
         lane_gains[2] *= self.params.melody_level.smoothed.next_step(frames);
+        lane_gains[3] *= self.params.piano_level.smoothed.next_step(frames);
         self.pack.poll(&self.shared.sound_slot);
         let sounds: [numerals_model::Sound; numerals_model::LANES] =
             std::array::from_fn(|i| snap.lanes[i].sound);

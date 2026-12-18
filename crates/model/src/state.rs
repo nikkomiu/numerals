@@ -162,6 +162,18 @@ mod tests {
         ));
     }
 
+    /// Songs saved before the on-screen piano had its own output get the default one.
+    #[test]
+    fn a_song_without_a_piano_output_gets_the_default() {
+        let mut old: Value = serde_json::from_str(&to_json(&sample())).unwrap();
+        let obj = old.as_object_mut().unwrap();
+        obj.remove("piano").unwrap();
+        obj.remove("piano_route").unwrap();
+        let song = from_json(&old.to_string()).unwrap();
+        assert_eq!(song.piano, LaneConfig::default_for(Lane::Piano));
+        assert_eq!(song.piano_lane(), Lane::Piano);
+    }
+
     #[test]
     fn missing_version_fails() {
         assert!(matches!(from_json("{}"), Err(StateError::MissingVersion)));

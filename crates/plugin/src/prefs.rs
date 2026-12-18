@@ -36,7 +36,7 @@ pub struct KeysShow {
     pub midi_in: bool,
     pub hover_palette: bool,
     pub hover_main: bool,
-    /// Lanes: chords, bass, melody.
+    /// Parts: chords, bass, melody.
     pub lanes: [bool; 3],
     /// The part the guitar fretboard shows: 0 chords, 1 bass, 2 melody.
     pub guitar_role: usize,
@@ -55,6 +55,29 @@ impl Default for KeysShow {
             guitar_role: 0,
         }
     }
+}
+
+/// One value a lane. Settings saved with fewer lanes keep `fill` for the rest.
+fn per_lane<'de, D: serde::Deserializer<'de>>(
+    d: D,
+    fill: f32,
+) -> Result<[f32; numerals_model::LANES], D::Error> {
+    let saved = Vec::<f32>::deserialize(d)?;
+    Ok(std::array::from_fn(|i| {
+        saved.get(i).copied().unwrap_or(fill)
+    }))
+}
+
+fn levels_from<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<[f32; numerals_model::LANES], D::Error> {
+    per_lane(d, 1.0)
+}
+
+fn pans_from<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<[f32; numerals_model::LANES], D::Error> {
+    per_lane(d, 0.0)
 }
 
 /// How a palette chord is heard before it is placed. A click always places it.
@@ -122,9 +145,11 @@ pub struct UiPrefs {
     pub pads: bool,
     /// With a linked controller, its faders and knobs set the mixer (levels, pans, sounds).
     pub faders: bool,
-    /// Preview level of each lane (chords, bass, melody), `0.0..=1.0`.
+    /// Preview level of each lane (chords, bass, melody, piano), `0.0..=1.0`.
+    #[serde(deserialize_with = "levels_from")]
     pub levels: [f32; numerals_model::LANES],
-    /// Pan of each lane (chords, bass, melody) in the preview, `-1.0` left to `1.0` right.
+    /// Pan of each lane (chords, bass, melody, piano) in the preview, `-1.0` left to `1.0` right.
+    #[serde(deserialize_with = "pans_from")]
     pub pans: [f32; numerals_model::LANES],
     /// How palette chords are heard before they are placed.
     pub audition: Audition,

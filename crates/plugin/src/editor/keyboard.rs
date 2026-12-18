@@ -484,7 +484,7 @@ impl NumeralsEditor {
 
     /// The keys panel: its toolbar, then the piano or the fretboard.
     pub(super) fn keys_panel(&mut self, ui: &mut Ui, song: &Song) {
-        let colors: [Color32; 3] = std::array::from_fn(|i| lane_color(song.lane(Lane::ALL[i])));
+        let colors: [Color32; 3] = std::array::from_fn(|i| lane_color(song.lane(Lane::PARTS[i])));
         let full = ui.available_rect_before_wrap();
         let (bar, area) = full.split_left_right_at_x(full.min.x + TOOLBAR_W);
         ui.painter().line_segment(
@@ -546,9 +546,8 @@ impl NumeralsEditor {
         if now != held {
             match now {
                 Some(k) => {
-                    let oct = self.params.melody_octave.value() as i16;
                     self.shared.audition(AuditionMsg::Start {
-                        what: Audition::Note(k as i16 - 12 * oct),
+                        what: Audition::Piano(k),
                         beats: None,
                     });
                 }
@@ -672,7 +671,7 @@ impl NumeralsEditor {
                 ui.end_row();
 
                 let guitar = *view == KeysView::Guitar;
-                for (i, lane) in Lane::ALL.into_iter().enumerate() {
+                for (i, lane) in Lane::PARTS.into_iter().enumerate() {
                     let color = colors[i];
                     let letter = &lane.name()[..1];
                     let draw = |p: &Painter, r: Rect, c: Color32| {
