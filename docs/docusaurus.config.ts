@@ -2,7 +2,7 @@ import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 
-// Served from GitHub Pages at https://nikkomiu.github.io/numerals/
+// Served from its own domain, at the root path.
 const config: Config = {
   title: 'Numerals',
   tagline: 'Build chord progressions by scale degree and play them to your DAW as MIDI',
@@ -13,7 +13,7 @@ const config: Config = {
   },
 
   url: 'https://nikkomiu.github.io',
-  baseUrl: '/numerals/',
+  baseUrl: '/',
   organizationName: 'nikkomiu',
   projectName: 'numerals',
   trailingSlash: false,
