@@ -77,8 +77,10 @@ pub struct Theme {
     pub shading: f32,
     /// Animation speed: 0 turns animations off, 1 is normal, 2 twice as fast.
     pub animation: f32,
-    /// Draw the piano with dark keys instead of light ones.
-    pub dark_piano: bool,
+    /// Draw the piano with dark keys instead of light ones; `None` follows the background. See
+    /// [`Theme::dark_piano`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piano_dark: Option<bool>,
 }
 
 const NUMERALS_CHORDS: [Rgb; 7] = [
@@ -127,7 +129,7 @@ impl Theme {
             overlay_opacity: 0.69,
             shading: 1.0,
             animation: 1.0,
-            dark_piano: false,
+            piano_dark: None,
         }
     }
 
@@ -181,6 +183,15 @@ impl Theme {
 }
 
 impl Theme {
+    /// Whether the piano has dark keys: as chosen, or else when the background is dark.
+    pub fn dark_piano(&self) -> bool {
+        self.piano_dark.unwrap_or_else(|| {
+            let c = self.background.0;
+            // Perceived brightness, on a scale of 0 to 255.
+            (299 * u32::from(c.r()) + 587 * u32::from(c.g()) + 114 * u32::from(c.b())) / 1000 < 128
+        })
+    }
+
     /// Whether `name` is one of the built-in presets (which saved themes cannot replace).
     pub fn is_builtin(name: &str) -> bool {
         Self::PRESETS
@@ -344,6 +355,21 @@ mod tests {
             .collect();
         assert_eq!(names, ["Deep Sea", "Reef"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn piano_follows_the_background_until_chosen() {
+        for name in Theme::PRESETS {
+            assert!(Theme::preset(name).dark_piano(), "{name}");
+        }
+        let mut t = Theme::numerals();
+        t.background = Rgb::new(0xF4, 0xF2, 0xF8);
+        assert!(!t.dark_piano());
+        t.piano_dark = Some(true);
+        assert!(t.dark_piano());
+        // Settings saved before this stored `dark_piano: false` whether or not it was chosen.
+        let old: Theme = serde_json::from_str(r#"{"dark_piano": false}"#).unwrap();
+        assert!(old.dark_piano());
     }
 
     #[test]

@@ -127,7 +127,7 @@ impl Palette {
             overlay_opacity: t.overlay_opacity.clamp(0.3, 1.0),
             shading: t.shading.clamp(0.0, 2.0),
             animation: t.animation.clamp(0.0, 2.0),
-            dark_piano: t.dark_piano,
+            dark_piano: t.dark_piano(),
         }
     }
 }

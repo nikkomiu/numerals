@@ -471,7 +471,10 @@ pub(super) fn theme_pane(ui: &mut egui::Ui, theme: &mut Theme, st: &mut ThemesUi
                     }
                 });
                 ui.add_space(6.0);
-                widgets::switch(ui, &mut theme.dark_piano, "Dark piano keys");
+                let mut dark = theme.dark_piano();
+                if widgets::switch(ui, &mut dark, "Dark piano keys").changed() {
+                    theme.piano_dark = Some(dark);
+                }
             });
             ui.add_space(14.0);
 

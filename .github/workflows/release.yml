@@ -55,54 +55,29 @@ jobs:
           fi
           echo "version=$crate" >> "$GITHUB_OUTPUT"
 
-  build:
-    name: Build (${{ matrix.name }})
+  linux:
+    name: Linux
     needs: check-version
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - name: Linux
-            os: ubuntu-22.04
-            asset: linux-x86_64
-          - name: macOS
-            os: macos-15
-            asset: macos-universal
-          - name: Windows
-            os: windows-latest
-            asset: windows-x86_64
-    runs-on: ${{ matrix.os }}
-    # Holds the Apple secrets, which only v* tags can use.
-    environment: ${{ matrix.name == 'macOS' && 'macos-release' || '' }}
+    runs-on: ubuntu-22.04
     defaults:
       run:
         shell: bash
     env:
       VERSION: ${{ needs.check-version.outputs.version }}
-      ZIP_NAME: Numerals-${{ needs.check-version.outputs.version }}-${{ matrix.asset }}.zip
-      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-      WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+      ZIP_NAME: Numerals-${{ needs.check-version.outputs.version }}-linux-x86_64.zip
     steps:
       - uses: actions/checkout@v5
         with:
           # The icons that go into the app, installers and packages are stored in Git LFS.
           lfs: true
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux libraries
-        if: runner.os == 'Linux'
         run: .github/scripts/linux-deps.sh
       - name: Test
         run: cargo test --workspace --locked
       - name: Bundle
-        run: |
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            cargo xtask bundle-universal numerals --release
-          else
-            cargo xtask bundle numerals --release
-          fi
+        run: cargo xtask bundle numerals --release
       - name: Install clap-validator
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,44 +87,83 @@ jobs:
       - name: Build the standalone app
         run: |
           mkdir -p dist/stage
-          case "$RUNNER_OS" in
-            macOS)
-              for t in x86_64-apple-darwin aarch64-apple-darwin; do
-                cargo build -p numerals-app --release --locked --target "$t"
-              done
-              lipo -create -output target/numerals-universal \
-                target/x86_64-apple-darwin/release/numerals \
-                target/aarch64-apple-darwin/release/numerals
-              .github/scripts/macos-app.sh target/numerals-universal dist/stage "$VERSION"
-              ;;
-            Windows)
-              cargo build -p numerals-app --release --locked
-              cp target/release/numerals.exe dist/stage/
-              ;;
-            *)
-              cargo build -p numerals-app --release --locked
-              cp target/release/numerals dist/stage/
-              ;;
-          esac
-      - name: Sign the Windows app and plugin
-        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE_PFX != ''
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          cargo build -p numerals-app --release --locked
+          cp target/release/numerals dist/stage/
+      - name: Package
         run: |
-          $pfx = Join-Path $env:RUNNER_TEMP cert.pfx
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX))
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-            Sort-Object FullName -Descending | Select-Object -First 1
-          "SIGNTOOL=$($signtool.FullName)" | Out-File -Append $env:GITHUB_ENV
-          foreach ($f in "dist\stage\numerals.exe", "target\bundled\Numerals.clap") {
-            & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 `
-              /tr http://timestamp.digicert.com /td sha256 $f
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-          }
+          mkdir -p dist/stage
+          cp -R target/bundled/Numerals.clap dist/stage/
+          for f in LICENSE README.md crates/plugin/assets/fonts/OFL.txt; do
+            if [[ -f "$f" ]]; then cp "$f" dist/stage/; fi
+          done
+          cd dist/stage || exit 1
+          zip -r -q "../$ZIP_NAME" .
+
+      # Linux packages: .deb, .tar.gz with install.sh, and an AppImage of the app.
+      - name: Build the Linux packages
+        run: |
+          packaging/linux/build-deb.sh target/release/numerals target/bundled/Numerals.clap "$VERSION" dist
+          packaging/linux/build-tarball.sh target/release/numerals target/bundled/Numerals.clap "$VERSION" dist
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          packaging/linux/build-appimage.sh target/release/numerals "$VERSION" dist "$RUNNER_TEMP/appimagetool"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Numerals-linux-x86_64
+          path: |
+            dist/*.zip
+            dist/*.deb
+            dist/*.tar.gz
+            dist/*.AppImage
+          if-no-files-found: error
+
+  macos:
+    name: macOS
+    needs: check-version
+    runs-on: macos-15
+    # Holds the Apple secrets, which only v* tags can use.
+    environment: macos-release
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      ZIP_NAME: Numerals-${{ needs.check-version.outputs.version }}-macos-universal.zip
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The icons that go into the app, installers and packages are stored in Git LFS.
+          lfs: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Bundle
+        run: cargo xtask bundle-universal numerals --release
+      - name: Install clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/install-clap-validator.sh "$CLAP_VALIDATOR_VERSION"
+      - name: Validate
+        run: clap-validator validate target/bundled/Numerals.clap
+      - name: Build the standalone app
+        run: |
+          mkdir -p dist/stage
+          for t in x86_64-apple-darwin aarch64-apple-darwin; do
+            cargo build -p numerals-app --release --locked --target "$t"
+          done
+          lipo -create -output target/numerals-universal \
+            target/x86_64-apple-darwin/release/numerals \
+            target/aarch64-apple-darwin/release/numerals
+          .github/scripts/macos-app.sh target/numerals-universal dist/stage "$VERSION"
+
       # Before packaging, so the zip and the installer both hold the signed app and plugin.
       - name: Import the macOS signing certificates
-        if: runner.os == 'macOS' && env.MACOS_CERTIFICATE_P12 != ''
+        if: env.MACOS_CERTIFICATE_P12 != ''
         env:
           P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -164,7 +178,6 @@ jobs:
             echo "MACOS_NOTARY_PROFILE=numerals-notary" >> "$GITHUB_ENV"
           fi
       - name: Sign the macOS app and plugin
-        if: runner.os == 'macOS'
         env:
           MACOS_APP_IDENTITY: ${{ secrets.MACOS_APP_IDENTITY }}
         run: .github/scripts/macos-sign.sh dist/stage/Numerals.app target/bundled/Numerals.clap
@@ -176,25 +189,85 @@ jobs:
             if [[ -f "$f" ]]; then cp "$f" dist/stage/; fi
           done
           cd dist/stage || exit 1
-          case "$RUNNER_OS" in
-            macOS) ditto -c -k --norsrc . "../$ZIP_NAME" ;;
-            Windows) pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../$ZIP_NAME" ;;
-            *) zip -r -q "../$ZIP_NAME" . ;;
-          esac
+          ditto -c -k --norsrc . "../$ZIP_NAME"
 
       # macOS installer: Numerals-<version>.pkg in a .dmg.
       - name: Build the macOS installer
-        if: runner.os == 'macOS'
         env:
           MACOS_APP_IDENTITY: ${{ secrets.MACOS_APP_IDENTITY }}
           MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
         run: |
           packaging/macos/build-installer.sh dist/stage/Numerals.app \
             target/bundled/Numerals.clap "$VERSION" dist
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Numerals-macos-universal
+          path: |
+            dist/*.zip
+            dist/*.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    needs: check-version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      ZIP_NAME: Numerals-${{ needs.check-version.outputs.version }}-windows-x86_64.zip
+      WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The icons that go into the app, installers and packages are stored in Git LFS.
+          lfs: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Bundle
+        run: cargo xtask bundle numerals --release
+      - name: Install clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/install-clap-validator.sh "$CLAP_VALIDATOR_VERSION"
+      - name: Validate
+        run: clap-validator validate target/bundled/Numerals.clap
+      - name: Build the standalone app
+        run: |
+          mkdir -p dist/stage
+          cargo build -p numerals-app --release --locked
+          cp target/release/numerals.exe dist/stage/
+      - name: Sign the Windows app and plugin
+        if: env.WINDOWS_CERTIFICATE_PFX != ''
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP cert.pfx
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          "SIGNTOOL=$($signtool.FullName)" | Out-File -Append $env:GITHUB_ENV
+          foreach ($f in "dist\stage\numerals.exe", "target\bundled\Numerals.clap") {
+            & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERTIFICATE_PASSWORD /fd sha256 `
+              /tr http://timestamp.digicert.com /td sha256 $f
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+      - name: Package
+        run: |
+          mkdir -p dist/stage
+          cp -R target/bundled/Numerals.clap dist/stage/
+          for f in LICENSE README.md crates/plugin/assets/fonts/OFL.txt; do
+            if [[ -f "$f" ]]; then cp "$f" dist/stage/; fi
+          done
+          cd dist/stage || exit 1
+          pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../$ZIP_NAME"
 
       # Windows installer: Inno Setup.
       - name: Build the Windows installer
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -205,7 +278,7 @@ jobs:
             packaging\windows\numerals.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Sign the Windows installer
-        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE_PFX != ''
+        if: env.WINDOWS_CERTIFICATE_PFX != ''
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
@@ -217,32 +290,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
           Remove-Item $pfx
-
-      # Linux packages: .deb, .tar.gz with install.sh, and an AppImage of the app.
-      - name: Build the Linux packages
-        if: runner.os == 'Linux'
-        run: |
-          packaging/linux/build-deb.sh target/release/numerals target/bundled/Numerals.clap "$VERSION" dist
-          packaging/linux/build-tarball.sh target/release/numerals target/bundled/Numerals.clap "$VERSION" dist
-          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x "$RUNNER_TEMP/appimagetool"
-          packaging/linux/build-appimage.sh target/release/numerals "$VERSION" dist "$RUNNER_TEMP/appimagetool"
-
       - uses: actions/upload-artifact@v5
         with:
-          name: Numerals-${{ matrix.asset }}
+          name: Numerals-windows-x86_64
           path: |
             dist/*.zip
-            dist/*.dmg
             dist/*-setup.exe
-            dist/*.deb
-            dist/*.tar.gz
-            dist/*.AppImage
           if-no-files-found: error
 
   android:
-    name: Build (Android)
+    name: Android
     needs: check-version
     runs-on: ubuntu-22.04
     environment: android-release
@@ -266,7 +323,7 @@ jobs:
           if-no-files-found: error
 
   ios:
-    name: Build (iOS) and upload to TestFlight
+    name: iOS
     needs: check-version
     runs-on: macos-26
     # Holds the Apple secrets, which only v* tags can use.
@@ -321,7 +378,7 @@ jobs:
             --apiKey "$APPSTORE_API_KEY_ID" --apiIssuer "$APPSTORE_API_ISSUER_ID"
 
   web:
-    name: Build (web)
+    name: Web
     needs: check-version
     runs-on: ubuntu-22.04
     steps:
@@ -363,7 +420,7 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [check-version, build, android, web]
+    needs: [check-version, linux, macos, windows, android, web]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
