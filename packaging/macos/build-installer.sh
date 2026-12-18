@@ -24,7 +24,12 @@ cp -R "$app" "$work/app/Numerals.app"
 cp -R "$clap" "$work/clap/Numerals.clap"
 
 sign() {
-  if [[ -n "${MACOS_APP_IDENTITY:-}" ]]; then
+  # Leave a Developer ID signature (and its stapled ticket) from .github/scripts/macos-sign.sh.
+  local current
+  current="$(codesign --display --verbose=2 "$1" 2>&1 || true)"
+  if [[ "$current" == *"Authority=Developer ID Application"* ]]; then
+    codesign --verify --deep --strict "$1"
+  elif [[ -n "${MACOS_APP_IDENTITY:-}" ]]; then
     codesign --force --deep --options runtime --timestamp --sign "$MACOS_APP_IDENTITY" "$1"
   else
     codesign --force --deep --sign - "$1"

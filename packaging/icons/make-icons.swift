@@ -5,7 +5,8 @@
 //
 // Writes png/numerals-<size>.png (Windows and Linux: the mark nearly fills the square) and
 // macos/numerals-<size>.png (macOS: Apple's grid, the mark 824/1024 of the canvas with a soft
-// shadow). make-icons.sh turns them into numerals.icns and numerals.ico.
+// shadow) and ios/numerals-1024.png (iOS: opaque to the edges, as the system cuts the corners
+// itself). make-icons.sh turns them into numerals.icns and numerals.ico.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -26,8 +27,8 @@ let white = (255, 255, 255)
 let bars = [mix((0x0D, 0x6E, 0xFD), white, 0.35), mix((0xFF, 0xC1, 0x07), white, 0.35), rgb(255, 255, 255)]
 
 /// The mark in `rect` (CoreGraphics coordinates, y up).
-func drawMark(_ ctx: CGContext, _ rect: CGRect) {
-    let radius = rect.height * 0.28
+func drawMark(_ ctx: CGContext, _ rect: CGRect, corner: CGFloat = 0.28) {
+    let radius = rect.height * corner
     let tile = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
     ctx.saveGState()
     ctx.addPath(tile)
@@ -75,6 +76,15 @@ func render(size: Int, mac: Bool) -> CGImage {
     return ctx.makeImage()!
 }
 
+func renderIOS(size: Int) -> CGImage {
+    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.interpolationQuality = .high
+    drawMark(ctx, CGRect(x: 0, y: 0, width: size, height: size), corner: 0)
+    return ctx.makeImage()!
+}
+
 func write(_ img: CGImage, _ path: String) {
     let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(d, img, nil)
@@ -83,7 +93,7 @@ func write(_ img: CGImage, _ path: String) {
 
 let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
 let fm = FileManager.default
-for dir in ["png", "macos"] {
+for dir in ["png", "macos", "ios"] {
     try! fm.createDirectory(atPath: "\(out)/\(dir)", withIntermediateDirectories: true)
 }
 for size in [16, 24, 32, 48, 64, 128, 256, 512, 1024] {
@@ -92,3 +102,4 @@ for size in [16, 24, 32, 48, 64, 128, 256, 512, 1024] {
 for size in [16, 32, 64, 128, 256, 512, 1024] {
     write(render(size: size, mac: true), "\(out)/macos/numerals-\(size).png")
 }
+write(renderIOS(size: 1024), "\(out)/ios/numerals-1024.png")

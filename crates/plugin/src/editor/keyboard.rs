@@ -102,7 +102,8 @@ fn mark(marks: &mut Marks, key: i16, bit: u16) {
 const LOWEST: u8 = 24; // C1
 const HIGHEST: u8 = 108; // C8
 const TOOLBAR_W: f32 = 96.0;
-pub const PANEL_H: f32 = 124.0;
+/// Kept short: phones are held sideways, where height is scarce.
+pub const PANEL_H: f32 = 108.0;
 /// Open strings, low to high: E2 A2 D3 G3 B3 E4.
 const STRINGS: [u8; 6] = STANDARD;
 const FRETS: u8 = numerals_theory::guitar::MAX_FRET;
@@ -493,7 +494,7 @@ impl NumeralsEditor {
             ],
             Stroke::new(1.0, border()),
         );
-        let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(6.0, 6.0))));
+        let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(6.0, 5.0))));
         self.keys_toolbar(&mut bar_ui, &colors);
         let area = area.shrink2(vec2(10.0, 8.0));
         ui.allocate_rect(full, Sense::hover());
@@ -620,9 +621,11 @@ impl NumeralsEditor {
     fn keys_toolbar(&mut self, ui: &mut Ui, colors: &[Color32; 3]) {
         let show = &mut self.prefs.keys_show;
         let view = &mut self.prefs.keys_view;
-        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        ui.spacing_mut().item_spacing = vec2(3.0, 2.0);
+        ui.spacing_mut().interact_size.y = TOOL_H;
         egui::Grid::new("keys_toolbar")
-            .spacing(vec2(3.0, 3.0))
+            .spacing(vec2(3.0, 2.0))
+            .min_row_height(TOOL_H)
             .show(ui, |ui| {
                 if tool(ui, *view == KeysView::Piano, "Piano", |p, r, c| {
                     icons::paint(p, r, Icon::Keys, c)
@@ -691,6 +694,8 @@ impl NumeralsEditor {
     }
 }
 
+const TOOL_H: f32 = 23.0;
+
 /// A small toolbar button; `draw` paints its glyph in the given colour.
 fn tool(
     ui: &mut Ui,
@@ -698,7 +703,7 @@ fn tool(
     tip: &str,
     draw: impl FnOnce(&Painter, Rect, Color32),
 ) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(26.0, 24.0), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(26.0, TOOL_H), Sense::click());
     let bg = match (on, r.hovered()) {
         (true, _) => surface_3(),
         (false, true) => surface_2(),
@@ -761,13 +766,16 @@ fn rings(m: u16, colors: &[Color32; 3]) -> Vec<Color32> {
 }
 
 const PIANO_LABEL_H: f32 = 13.0;
+/// How much of a white key shows below the black keys: room for a lane's colour, the MIDI dot
+/// and the octave name.
+const PIANO_FRONT_H: f32 = 28.0;
 
 /// The rectangle of key `k` in a piano drawn into `area`.
 fn piano_rect(area: Rect, k: u8) -> Rect {
     let n_whites = (LOWEST..=HIGHEST).filter(|k| !is_black(*k)).count();
     let ww = area.width() / n_whites as f32;
     let bw = ww * 0.62;
-    let bh = area.height() * 0.6;
+    let bh = area.height() - PIANO_FRONT_H;
     let white_x = |k: u8| -> f32 {
         let i = (LOWEST..k).filter(|w| !is_black(*w)).count();
         area.min.x + ww * i as f32
@@ -803,7 +811,7 @@ fn piano(
     let ww = area.width() / whites.len() as f32;
     let label_h = PIANO_LABEL_H;
     let bw = ww * 0.62;
-    let bh = area.height() * 0.6;
+    let bh = area.height() - PIANO_FRONT_H;
     let rect_of = |k: u8| piano_rect(area, k);
     let white_fill = Color32::from_rgb(0xE9, 0xE7, 0xEF);
     let black_fill = Color32::from_rgb(0x1A, 0x17, 0x22);
@@ -1002,7 +1010,7 @@ fn fretboard(
     main: Option<&Shape>,
     main_color: Color32,
 ) {
-    let label_h = 13.0;
+    let label_h = 11.0;
     let board = Rect::from_min_max(area.min, pos2(area.max.x, area.max.y - label_h));
     let open_w = 26.0;
     let fret_w = (board.width() - open_w) / FRETS as f32;
@@ -1063,7 +1071,8 @@ fn fretboard(
             Stroke::new(w, Color32::from_rgb(0xB8, 0xB0, 0xA0)),
         );
     }
-    let radius = (string_gap * 0.42).min(fret_w * 0.38).max(4.0);
+    // A note with one ring is no taller than the space between strings.
+    let radius = (string_gap * 0.5 - 1.6).min(fret_w * 0.38).max(4.0);
     if let Some(b) = main.and_then(|m| m.barre) {
         let x = x_of(b.fret);
         let r = Rect::from_min_max(
@@ -1111,7 +1120,7 @@ fn spot(p: &Painter, c: Pos2, radius: f32, m: u16, colors: &[Color32; 3]) {
         p.circle_filled(c, radius * (1.0 - 0.3 * i as f32), *col);
     }
     for (i, col) in rings(m, colors).iter().enumerate() {
-        p.circle_stroke(c, radius + 1.5 + i as f32 * 2.5, Stroke::new(2.0, *col));
+        p.circle_stroke(c, radius + 0.8 + i as f32 * 2.0, Stroke::new(1.6, *col));
     }
     if m & MIDI != 0 {
         p.circle_filled(c, radius * 0.35, Color32::WHITE);

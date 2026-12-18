@@ -28,6 +28,7 @@ mod sysmenu;
 pub mod theme;
 mod themes;
 mod updates;
+mod welcome;
 mod widgets;
 
 use crate::NumeralsParams;
@@ -229,6 +230,12 @@ pub struct NumeralsEditor {
     held_readout: Option<record::Readout>,
 
     ht: hooktheory::HtState,
+
+    /// The welcome screen, while it is up.
+    welcome: Option<welcome::Welcome>,
+    /// The start-up welcome screen has been shown (or is switched off).
+    welcome_done: bool,
+    notes: crate::notes::Notes,
 }
 
 impl NumeralsEditor {
@@ -317,6 +324,9 @@ impl NumeralsEditor {
             held_bits: 0,
             held_readout: None,
             ht: hooktheory::HtState::default(),
+            welcome: None,
+            welcome_done: false,
+            notes: Default::default(),
         }
     }
 
@@ -462,7 +472,12 @@ impl NumeralsEditor {
     fn set_file_path(&mut self, path: Option<PathBuf>) {
         self.file_path = path;
         self.saved_song = Some(self.shared.store.song());
+        // A song was opened, saved or started: there is nothing left to welcome to.
+        self.welcome = None;
         if self.standalone {
+            if let Some(p) = &self.file_path {
+                crate::app::add_recent(p);
+            }
             let _ = crate::app::save_prefs(&self.prefs, self.file_path.as_deref());
         }
     }
@@ -732,6 +747,18 @@ impl NumeralsEditor {
                 .and_then(|t| numerals_model::from_json(&t).ok());
         }
         self.gui = Some(nice_gui_ctx);
+        if self.standalone && !self.welcome_done {
+            self.welcome_done = true;
+            // The file the restored session came from, for settings saved before the list was.
+            if let Some(p) = self.file_path.as_ref().filter(|p| p.is_file())
+                && crate::app::recent_files().is_empty()
+            {
+                crate::app::add_recent(p);
+            }
+            if self.shared.prefs.get().welcome {
+                self.open_welcome(true);
+            }
+        }
         self.library = crate::library::load();
         self.staff_focused = false;
         self.melody_focused = false;
@@ -794,8 +821,11 @@ impl NumeralsEditor {
             }
             self.menu_shortcuts(&ctx, &song);
         }
-        self.play_key(ui, &song);
-        self.handle_keys(ui, &song);
+        // The song is out of sight behind the welcome screen: keys do not edit or play it.
+        if self.welcome.is_none() {
+            self.play_key(ui, &song);
+            self.handle_keys(ui, &song);
+        }
         self.pads(&song);
         self.poll_input(&song);
         self.sync_cursors();
@@ -906,10 +936,12 @@ impl NumeralsEditor {
             });
 
         self.sync_cursors();
+        self.close_stale_welcome();
         self.dialog_backdrop(&ctx);
         if self.standalone {
             self.guard_close(&ctx, &song);
         }
+        self.welcome_ui(&ctx);
         self.text_dialog_ui(&ctx, &song);
         self.settings_ui(&ctx);
         self.ht_sign_in_ui(&ctx);
@@ -980,8 +1012,14 @@ impl NumeralsEditor {
             });
     }
 
-    /// Whether a dialog is open: Settings, the close prompt, printing or the text import.
+    /// Whether a dialog is open: the welcome screen, Settings, the close prompt, printing or
+    /// the text import.
     fn dialog_open(&self) -> bool {
+        self.welcome.is_some() || self.dialog_over_welcome()
+    }
+
+    /// Whether a dialog other than the welcome screen is open.
+    fn dialog_over_welcome(&self) -> bool {
         self.settings.is_some()
             || self.close_prompt
             || self.print.open

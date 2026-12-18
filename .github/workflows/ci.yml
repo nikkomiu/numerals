@@ -51,22 +51,9 @@ jobs:
       - name: Check
         run: cargo check --workspace --locked
 
-  test:
-    name: Test and validate (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux
-            os: ubuntu-22.04
-          - name: macOS
-            os: macos-15
-          - name: Windows
-            os: windows-latest
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+  linux:
+    name: Linux
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -75,7 +62,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux libraries
-        if: runner.os == 'Linux'
         run: .github/scripts/linux-deps.sh
       - name: Test
         run: cargo test --workspace --locked
@@ -90,12 +76,60 @@ jobs:
       - name: Validate
         run: clap-validator validate target/bundled/Numerals.clap
       - name: Check the Linux packages build
-        if: runner.os == 'Linux'
         run: |
           cargo build -p numerals-app --locked
           packaging/linux/build-deb.sh target/debug/numerals target/bundled/Numerals.clap 0.0.0 dist
           packaging/linux/build-tarball.sh target/debug/numerals target/bundled/Numerals.clap 0.0.0 dist
           dpkg-deb --contents dist/numerals_0.0.0_amd64.deb
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The app and plugin icons are stored in Git LFS and are embedded at build time.
+          lfs: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --locked
+      # A debug build that aborts if the audio thread allocates, so the validator's process
+      # tests also check the real-time rules.
+      - name: Bundle (allocation-checked)
+        run: cargo xtask bundle numerals --features assert_process_allocs
+      - name: Install clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/install-clap-validator.sh "$CLAP_VALIDATOR_VERSION"
+      - name: Validate
+        run: clap-validator validate target/bundled/Numerals.clap
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The app and plugin icons are stored in Git LFS and are embedded at build time.
+          lfs: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --locked
+      # A debug build that aborts if the audio thread allocates, so the validator's process
+      # tests also check the real-time rules.
+      - name: Bundle (allocation-checked)
+        run: cargo xtask bundle numerals --features assert_process_allocs
+      - name: Install clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/install-clap-validator.sh "$CLAP_VALIDATOR_VERSION"
+      - name: Validate
+        run: clap-validator validate target/bundled/Numerals.clap
 
   android:
     name: Build the Android app

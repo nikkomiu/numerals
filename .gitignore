@@ -9,3 +9,10 @@ docs/.cache-loader/
 packaging/android/build/
 packaging/web/dist/
 docs/static/app/
+packaging/ios/build/
+
+# Signing certificates, keys and profiles: never commit these.
+apple-cert/
+*.p12
+*.p8
+*.mobileprovision

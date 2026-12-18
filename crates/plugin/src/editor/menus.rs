@@ -43,6 +43,7 @@ pub enum MenuCmd {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    Welcome,
 }
 
 #[cfg_attr(
@@ -50,7 +51,7 @@ pub enum MenuCmd {
     allow(dead_code)
 )]
 impl MenuCmd {
-    pub const ALL: [MenuCmd; 30] = [
+    pub const ALL: [MenuCmd; 31] = [
         MenuCmd::NewSong,
         MenuCmd::OpenSong,
         MenuCmd::SaveSong,
@@ -81,6 +82,7 @@ impl MenuCmd {
         MenuCmd::ZoomIn,
         MenuCmd::ZoomOut,
         MenuCmd::ZoomReset,
+        MenuCmd::Welcome,
     ];
 
     /// The command with this number (the menu item's tag or id).
@@ -262,7 +264,7 @@ fn check(cmd: MenuCmd, label: &str, shortcut: Option<Shortcut>, on: bool) -> Ite
     }
 }
 
-/// The File, Edit and View menus.
+/// The File, Edit and View menus, and in the app a Window menu.
 pub fn model(st: &MenuState) -> Vec<Menu> {
     let sc = |c: MenuCmd| sc(st, c);
     let file = Menu {
@@ -326,6 +328,14 @@ pub fn model(st: &MenuState) -> Vec<Menu> {
         },
         view(st),
     ];
+    // The welcome screen is the app's: a plugin's song belongs to its host's project. macOS
+    // adds these items to its own Window menu.
+    if st.standalone {
+        menus.push(Menu {
+            title: "Window",
+            items: vec![act(MenuCmd::Welcome, "Show welcome screen", None)],
+        });
+    }
     // In a plugin the host owns ⌘S, ⌘Z and the rest, so the menus promise no shortcuts.
     if !st.standalone {
         for m in &mut menus {
@@ -470,6 +480,7 @@ impl NumeralsEditor {
             MenuCmd::ZoomIn => self.zoom_step(1),
             MenuCmd::ZoomOut => self.zoom_step(-1),
             MenuCmd::ZoomReset => self.prefs.zoom = 1.0,
+            MenuCmd::Welcome => self.open_welcome(false),
         }
     }
 

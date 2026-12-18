@@ -21,6 +21,11 @@ pub struct SoundsUi {
     /// Why a pack's last download failed, shown on its card.
     failed: Vec<(&'static str, String)>,
     note: Option<String>,
+    /// The browser's stored packs as last listed, and a file being added to them.
+    #[cfg(target_arch = "wasm32")]
+    seen: u64,
+    #[cfg(target_arch = "wasm32")]
+    added: Arc<parking_lot::Mutex<Option<packs::web::Added>>>,
 }
 
 /// A download in progress, and when it started (for its speed).
@@ -45,6 +50,32 @@ impl NumeralsEditor {
     /// Keep the loaded pack in step with the preference, and finish downloads.
     pub(super) fn sync_sounds(&mut self, ctx: &egui::Context) {
         let s = &mut self.sounds;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let wake = ctx.clone();
+            packs::web::open(move || wake.request_repaint());
+            let added = s.added.lock().take();
+            match added {
+                Some(Ok(id)) => {
+                    s.note = Some(if packs::web::unsaved(&id) {
+                        "Added until you close the page: the browser couldn't store it.".into()
+                    } else {
+                        "Added.".into()
+                    });
+                    // Load it again even if a pack of the same name was in use.
+                    if self.prefs.sound_pack.as_deref() == Some(id.as_str()) {
+                        s.loader.sync(&self.shared, None);
+                    }
+                    self.prefs.sound_pack = Some(id);
+                }
+                Some(Err(e)) => s.note = Some(e),
+                None => {}
+            }
+            if s.seen != packs::web::version() {
+                s.seen = packs::web::version();
+                s.refresh();
+            }
+        }
         if s.listed_at
             .is_none_or(|t| t.elapsed() > Duration::from_secs(5))
         {
@@ -254,7 +285,25 @@ pub(super) fn sounds_pane(ui: &mut egui::Ui, prefs: &mut crate::prefs::UiPrefs, 
                 ui.add_space(8.0);
                 widgets::caption(ui, "Your packs");
                 for p in others {
-                    ui.label(RichText::new(&p.name).color(text()));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&p.name).color(text()));
+                        // Elsewhere they are the user's own files, in a folder they manage.
+                        if cfg!(target_arch = "wasm32") && ui.small_button("Remove").clicked() {
+                            remove = Some(p.id.clone());
+                        }
+                    });
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                ui.add_space(8.0);
+                if ui.button("Open .sf2 file\u{2026}").clicked() {
+                    let added = s.added.clone();
+                    let wake = ui.ctx().clone();
+                    packs::web::add_file(move |r| {
+                        *added.lock() = Some(r);
+                        wake.request_repaint();
+                    });
                 }
             }
             if let Some(id) = remove {
@@ -272,14 +321,17 @@ pub(super) fn sounds_pane(ui: &mut egui::Ui, prefs: &mut crate::prefs::UiPrefs, 
                 ui.label(RichText::new(n).small().color(text_muted()));
             }
             ui.add_space(10.0);
-            ui.label(
-                RichText::new(format!(
+            let where_kept = if cfg!(target_arch = "wasm32") {
+                "Packs are kept in this browser. A file you open stays on your device: it is not \
+                 uploaded."
+                    .to_string()
+            } else {
+                format!(
                     "Packs live in {}. Put any General MIDI .sf2 file there to use it.",
                     packs::packs_dir().display()
-                ))
-                .small()
-                .color(text_faint()),
-            );
+                )
+            };
+            ui.label(RichText::new(where_kept).small().color(text_faint()));
         });
 }
 

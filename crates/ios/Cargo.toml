@@ -1,0 +1,32 @@
+[package]
+name = "numerals-ios"
+description = "Numerals for iOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+# The app's executable. Build the bundle with `packaging/ios/build.sh`.
+[[bin]]
+name = "numerals-ios"
+path = "src/main.rs"
+
+# Everything is iOS-only, so the rest of the workspace builds this crate as an empty program.
+[target.'cfg(target_os = "ios")'.dependencies]
+numerals = { path = "../plugin" }
+egui = "0.37"
+# wgpu (Metal): eframe's OpenGL renderer has no iOS support.
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts"] }
+cpal = "0.18"
+log = "0.4"
+midir = "0.11"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-avf-audio = "0.3"
+objc2-foundation = "0.3"
+objc2-ui-kit = { version = "0.3", features = ["objc2-uniform-type-identifiers"] }
+objc2-uniform-type-identifiers = "0.3"

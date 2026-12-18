@@ -38,7 +38,10 @@ pub struct DialogSlot {
 }
 
 /// A file dialog, described in plain data so it can be shown from another thread.
-#[cfg_attr(any(target_os = "android", target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "android", target_os = "ios", target_arch = "wasm32"),
+    allow(dead_code)
+)]
 struct DialogSpec {
     save: bool,
     name: String,
@@ -49,12 +52,12 @@ struct DialogSpec {
 
 impl DialogSpec {
     /// Show the dialog and wait for it. Never call this inside a frame.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     fn show(self) -> Option<PathBuf> {
         use crate::host::bridge;
         let bridge = bridge::get()?;
         if self.save {
-            // Android has no save dialog: write into the app's exports folder, then share the
+            // Phones get no save dialog: write into the app's exports folder, then share the
             // file from there (see `write_file`).
             let dir = bridge.files_dir().join("exports");
             std::fs::create_dir_all(&dir).ok()?;
@@ -65,7 +68,7 @@ impl DialogSpec {
         }
     }
 
-    #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     fn show(self) -> Option<PathBuf> {
         let mut d = rfd::FileDialog::new().add_filter(self.filter, &self.exts);
         if let Some(dir) = self.dir {
@@ -257,8 +260,13 @@ impl NumeralsEditor {
     fn write_file(&mut self, path: &Path, bytes: &[u8], what: &str) -> bool {
         match crate::fsio::write(path, bytes) {
             Ok(()) => {
-                self.say(format!("{what} saved to {}", path.display()));
-                #[cfg(target_os = "android")]
+                // A phone's paths are long and mean nothing to the person: name the file.
+                let shown = match path.file_name() {
+                    Some(name) if super::chrome::MOBILE => name.to_string_lossy(),
+                    _ => path.to_string_lossy(),
+                };
+                self.say(format!("{what} saved to {shown}"));
+                #[cfg(any(target_os = "android", target_os = "ios"))]
                 if let Some(b) = crate::host::bridge::get()
                     && path.starts_with(b.files_dir().join("exports"))
                 {
@@ -296,7 +304,7 @@ impl NumeralsEditor {
         self.open_dialog(FileAction::OpenSong, "Numerals song", &[SONG_EXT, "json"]);
     }
 
-    fn open_song_at(&mut self, path: PathBuf) {
+    pub(super) fn open_song_at(&mut self, path: PathBuf) {
         match crate::fsio::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|t| from_json(&t).map_err(|e| e.to_string()))

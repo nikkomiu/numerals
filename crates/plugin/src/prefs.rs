@@ -163,6 +163,10 @@ pub struct UiPrefs {
     pub melody_scroll: f32,
     /// The standalone app looks for a newer release on GitHub when it starts.
     pub check_updates: bool,
+    /// The standalone app opens on the welcome screen.
+    pub welcome: bool,
+    /// The welcome screen shows this version's release notes, fetched from GitHub.
+    pub welcome_notes: bool,
 }
 
 impl Default for UiPrefs {
@@ -197,6 +201,8 @@ impl Default for UiPrefs {
             invert_scroll_y: false,
             melody_scroll: 0.35,
             check_updates: true,
+            welcome: true,
+            welcome_notes: true,
         }
     }
 }

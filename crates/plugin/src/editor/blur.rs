@@ -37,6 +37,10 @@ pub struct Blur(Arc<Mutex<Gl>>);
 impl Blur {
     /// False once the blur has failed; draw an opaque backdrop then.
     pub fn works(&self) -> bool {
+        // iOS draws with Metal, where this OpenGL callback cannot run.
+        if cfg!(target_os = "ios") {
+            return false;
+        }
         self.0.lock().map(|g| !g.failed).unwrap_or(false)
     }
 

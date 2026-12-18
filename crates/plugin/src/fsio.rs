@@ -48,6 +48,11 @@ mod web {
         files(|m| m.get(path).cloned()).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
     }
 
+    /// Like [`read`], but the file is forgotten: for big files that are kept elsewhere.
+    pub fn take(path: &Path) -> Option<Vec<u8>> {
+        files(|m| m.remove(path))
+    }
+
     pub fn read_to_string(path: &Path) -> io::Result<String> {
         String::from_utf8(read(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }

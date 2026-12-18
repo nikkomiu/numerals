@@ -6,7 +6,8 @@ title: Sounds and instruments
 
 Numerals can play each lane through a real instrument sound instead of its simple built-in
 synth. The sounds come from a **sound pack**: a General MIDI SoundFont (`.sf2`) with pianos,
-basses, strings, guitars, winds and more. Packs work in the app and in the plugin.
+basses, strings, guitars, winds and more. Packs work in the app, the plugin and the
+[browser version](#in-the-browser).
 
 ## Get a pack
 
@@ -32,6 +33,20 @@ and it appears under **Your packs**. The folder is:
 - macOS: `~/Library/Application Support/Numerals/SoundFonts`
 - Windows: `%APPDATA%\Numerals\SoundFonts`
 - Linux: `~/.local/share/numerals/soundfonts`
+
+## In the browser
+
+The browser version has the same **Settings › Sounds** page, with two differences:
+
+- It only offers **GeneralUser GS** to download. The servers of the other two packs don't let a
+  web page fetch them.
+- **Open .sf2 file** adds any pack from your computer, including FluidR3 GM or MuseScore General
+  if you download them yourself. The file is not uploaded anywhere.
+
+Packs are stored in the browser for the site, so you only add them once. **Remove** deletes a
+stored pack, and so does clearing the site's data. If the browser won't store a pack (private
+browsing, or not enough space), it lasts until you close the page. A very large pack uses a lot
+of memory and can make the page pause while it loads.
 
 ## Choose the pack
 

@@ -23,7 +23,7 @@ impl NumeralsEditor {
     /// Check once at start-up (standalone app, if allowed) and announce a newer release.
     pub(super) fn sync_updates(&mut self, ctx: &egui::Context) {
         let u = &mut self.updates;
-        if !u.auto_done && self.standalone && self.prefs.check_updates {
+        if !u.auto_done && !cfg!(target_os = "ios") && self.standalone && self.prefs.check_updates {
             u.auto_done = true;
             u.checker.start();
         }

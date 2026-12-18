@@ -59,19 +59,22 @@ log = "0.4"
 web-sys = { version = "0.3", features = [
     "Window", "Document", "Element", "HtmlElement", "HtmlAnchorElement", "HtmlInputElement",
     "CssStyleDeclaration", "File", "FileList", "Blob", "BlobPropertyBag", "Url", "Storage", "Node",
+    "Cache", "CacheStorage", "Request", "Response", "ReadableStream", "ReadableStreamDefaultReader",
 ] }
 
-# Native HTTPS (sound-pack downloads, the update check). The browser build has none.
+# Native HTTPS (sound-pack downloads, the update check). The browser build uses `fetch`.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 
-# The desktop window (baseview), MIDI devices and file dialogs. Android and the browser have
+# The desktop window (baseview), and file dialogs. Android, iOS and the browser have
 # none of them: their app crate hosts the editor itself.
-[target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))'.dependencies]
 nice-plug-egui = { version = "0.6.0", features = ["opengl"] }
-# Launchkey pads (plugin and app) and MIDI devices in the app.
-midir = "0.11"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
+# Launchkey pads (plugin and app) and MIDI devices in the app.
+[target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
+midir = "0.11"
 
 # The standalone app's own window frame.
 [target.'cfg(target_os = "macos")'.dependencies]

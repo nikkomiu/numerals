@@ -7,14 +7,14 @@
 //! Programmer's Reference Guide" v2). All of that is in the profile except the screen text.
 
 use crate::midi_profile::{Message, Profile, Screen, pick};
-#[cfg(not(embedded))]
+#[cfg(midi)]
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
-#[cfg(embedded)]
+#[cfg(not(midi))]
 use no_midi::{MidiInputConnection, MidiOutputConnection};
 
-/// Android and the browser have no MIDI backend here (midir has none): a controller is never
-/// found.
-#[cfg(embedded)]
+/// Android and the browser have no MIDI backend here (midir has none): a controller is
+/// never found.
+#[cfg(not(midi))]
 mod no_midi {
     pub struct MidiInputConnection<T>(std::marker::PhantomData<T>);
     pub struct MidiOutputConnection;
@@ -26,7 +26,7 @@ mod no_midi {
 }
 use crate::host::RepaintNotifier;
 use std::collections::HashMap;
-#[cfg(not(embedded))]
+#[cfg(midi)]
 use std::sync::mpsc::channel;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
@@ -129,12 +129,12 @@ impl Device {
         }
     }
 
-    #[cfg(embedded)]
+    #[cfg(not(midi))]
     fn scan(&mut self) {
         self.last_scan = Some(Instant::now());
     }
 
-    #[cfg(not(embedded))]
+    #[cfg(midi)]
     fn scan(&mut self) {
         self.last_scan = Some(Instant::now());
         if let Ok(input) = MidiInput::new("Numerals scan") {
@@ -282,7 +282,7 @@ impl Drop for Device {
     }
 }
 
-#[cfg(embedded)]
+#[cfg(not(midi))]
 fn connect(
     _profile: &Profile,
     _port: Option<&str>,
@@ -291,7 +291,7 @@ fn connect(
     None
 }
 
-#[cfg(not(embedded))]
+#[cfg(midi)]
 fn connect(
     profile: &Profile,
     port: Option<&str>,

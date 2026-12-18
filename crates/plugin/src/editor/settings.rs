@@ -101,12 +101,12 @@ impl NumeralsEditor {
     }
 
     fn panes(&self) -> &'static [Pane] {
-        // The browser has no MIDI, account service, sound-pack downloads, audio devices or
-        // installer to update.
+        // The browser has no MIDI, account service, audio devices or installer to update.
         if cfg!(target_arch = "wasm32") {
             return &[
                 Pane::Interface,
                 Pane::Theme,
+                Pane::Sounds,
                 Pane::Progressions,
                 Pane::Shortcuts,
             ];
@@ -142,7 +142,11 @@ impl NumeralsEditor {
             let name = crate::look::file_name(&self.prefs.theme.preset);
             self.save_dialog(super::files::FileAction::ExportTheme, name, "Theme", "json");
         }
-        let panes = self.panes();
+        let mut panes = self.panes().to_vec();
+        // The App Store delivers updates, and does not allow an app to point elsewhere for them.
+        if cfg!(target_os = "ios") {
+            panes.retain(|p| *p != Pane::Updates);
+        }
         let Some(dlg) = &mut self.settings else {
             return;
         };
@@ -206,7 +210,7 @@ impl NumeralsEditor {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                header(ui, &mut open);
+                header(ui, "Settings", &mut open);
                 let spacing = ctx.global_style().spacing.item_spacing;
                 // The pane list sits on a darker column, filled in once its edge is known.
                 let column = ui.painter().add(egui::Shape::Noop);
@@ -218,7 +222,7 @@ impl NumeralsEditor {
                     ui.vertical(|ui| {
                         ui.set_width(LIST_W);
                         ui.spacing_mut().item_spacing.y = 4.0;
-                        for p in panes {
+                        for p in &panes {
                             if pane_tab(ui, *p, dlg.pane == *p).clicked() {
                                 dlg.pane = *p;
                             }
@@ -252,7 +256,7 @@ impl NumeralsEditor {
                         ui.label(RichText::new(dlg.pane.title()).size(17.0).strong().color(text()));
                         ui.add_space(8.0);
                         match dlg.pane {
-                            Pane::Interface => interface_pane(ui, prefs),
+                            Pane::Interface => interface_pane(ui, prefs, standalone),
                             Pane::Sounds => super::sounds::sounds_pane(ui, prefs, sounds),
                             Pane::Theme => super::themes::theme_pane(ui, &mut prefs.theme, themes_ui),
                             Pane::Progressions => {
@@ -443,13 +447,14 @@ fn device_combo(
 
 /// A pane in the settings sidebar.
 /// The dialog's title bar, the full width of the dialog, with its close button.
-fn header(ui: &mut egui::Ui, open: &mut bool) {
+/// A dialog's title bar, with its close button.
+pub(super) fn header(ui: &mut egui::Ui, title: &str, open: &mut bool) {
     let (r, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::hover());
     ui.painter().text(
         r.center(),
         egui::Align2::CENTER_CENTER,
-        "Settings",
+        title,
         egui::FontId::proportional(16.0),
         text(),
     );
@@ -609,11 +614,33 @@ fn progressions_pane(ui: &mut egui::Ui, list: &mut Vec<numerals_model::CustomPro
     changed
 }
 
-fn interface_pane(ui: &mut egui::Ui, prefs: &mut crate::prefs::UiPrefs) {
+fn interface_pane(ui: &mut egui::Ui, prefs: &mut crate::prefs::UiPrefs, standalone: bool) {
     egui::ScrollArea::vertical()
         .id_salt("interface_pane")
         .max_height(ui.available_height())
-        .show(ui, |ui| interface_options(ui, prefs));
+        .show(ui, |ui| {
+            if standalone {
+                welcome_options(ui, prefs);
+            }
+            interface_options(ui, prefs)
+        });
+}
+
+fn welcome_options(ui: &mut egui::Ui, prefs: &mut crate::prefs::UiPrefs) {
+    widgets::caption(ui, "Welcome screen");
+    ui.add_space(2.0);
+    widgets::switch(
+        ui,
+        &mut prefs.welcome,
+        "Show the welcome screen at start-up",
+    );
+    widgets::switch(
+        ui,
+        &mut prefs.welcome_notes,
+        "Show release notes on the welcome screen",
+    )
+    .on_hover_text("Asks GitHub for this version's notes once, then keeps a copy.");
+    ui.add_space(10.0);
 }
 
 fn interface_options(ui: &mut egui::Ui, prefs: &mut crate::prefs::UiPrefs) {

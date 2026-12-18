@@ -14,6 +14,16 @@ use std::sync::atomic::Ordering;
 pub struct Engine {
     numerals: Numerals,
     scratch: Vec<f32>,
+    midi: Option<Box<dyn Midi>>,
+}
+
+/// The app's MIDI ports, for one that has them. Both calls come from the audio thread, so
+/// neither may block or allocate.
+pub trait Midi: Send {
+    /// The next note played on a keyboard since the last block: on, key, velocity (0 to 1).
+    fn input(&mut self) -> Option<(bool, u8, f32)>;
+    /// A note message for other instruments and apps.
+    fn output(&mut self, message: [u8; 3]);
 }
 
 /// The screen half: the editor, drawn by the app's egui integration.
@@ -45,6 +55,7 @@ pub fn create() -> (Engine, Screen) {
     let engine = Engine {
         numerals,
         scratch: Vec::new(),
+        midi: None,
     };
     (engine, screen)
 }
@@ -63,6 +74,11 @@ impl Engine {
         self.scratch.resize(max_block as usize * 2, 0.0);
     }
 
+    /// Play notes from, and to, these ports.
+    pub fn set_midi(&mut self, midi: Box<dyn Midi>) {
+        self.midi = Some(midi);
+    }
+
     /// Fill `out` (interleaved stereo) with the next block of the preview sounds.
     pub fn render(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
@@ -70,11 +86,25 @@ impl Engine {
             self.scratch.resize(frames * 2, 0.0);
         }
         let (left, right) = self.scratch[..frames * 2].split_at_mut(frames);
+        let midi = &mut self.midi;
+        if let Some(m) = midi {
+            while let Some((on, key, velocity)) = m.input() {
+                self.numerals.note_input(0, on, key, velocity);
+            }
+        }
         self.numerals.run_block(
             &mut [left, right],
             frames as u32,
             HostTransport::default(),
-            &mut |_| {},
+            &mut |e| {
+                if let Some(m) = midi {
+                    let status = if e.on { 0x90 } else { 0x80 };
+                    let velocity = (e.velocity * 127.0).round().clamp(0.0, 127.0) as u8;
+                    // A note-on with velocity 0 would read as a note-off.
+                    let velocity = if e.on { velocity.max(1) } else { velocity };
+                    m.output([status | (e.channel & 0x0F), e.key & 0x7F, velocity]);
+                }
+            },
         );
         for i in 0..frames {
             out[i * 2] = self.scratch[i];

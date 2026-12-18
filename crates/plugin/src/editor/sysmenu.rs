@@ -250,7 +250,7 @@ mod imp {
             m.addItem(&NSMenuItem::separatorItem(mtm));
             m.addItem(&self.action(mtm, MenuCmd::Quit, "Quit Numerals", "q"));
 
-            for menu in menus {
+            for menu in menus.iter().filter(|m| m.title != "Window") {
                 // AppKit adds Writing Tools, AutoFill, Dictation and Emoji to a menu titled
                 // exactly "Edit"; none of them reach a custom-drawn UI. A zero-width space
                 // keeps the title looking the same while AppKit leaves it alone.
@@ -309,6 +309,15 @@ mod imp {
             let w = submenu(mtm, &bar, "Window");
             w.addItem(&item(mtm, "Minimize", Some(sel!(performMiniaturize:)), "m"));
             w.addItem(&item(mtm, "Zoom", Some(sel!(performZoom:)), ""));
+            // The app's own Window items go under the system's.
+            for menu in menus.iter().filter(|m| m.title == "Window") {
+                w.addItem(&NSMenuItem::separatorItem(mtm));
+                for it in &menu.items {
+                    if let Item::Action { cmd, label, .. } = it {
+                        w.addItem(&self.action(mtm, *cmd, label, ""));
+                    }
+                }
+            }
 
             app.setMainMenu(Some(&bar));
         }
@@ -731,8 +740,8 @@ mod tests {
     fn tree_has_menus_actions_and_no_double_separators() {
         let t = tree(&menus());
         assert_eq!(t.id, ROOT);
-        // File, Edit and View.
-        assert_eq!(t.children.len(), 3);
+        // File, Edit, View and Window.
+        assert_eq!(t.children.len(), 4);
         let file = &t.children[0];
         assert!(matches!(file.props[0], ("label", PropValue::Str(ref s)) if s == "File"));
         assert!(find(&t, MenuCmd::SaveSongAs as i32).is_some());
@@ -752,7 +761,7 @@ mod tests {
         assert_eq!(LayoutItem::SIGNATURE, "(ia{sv}av)");
         let t = tree(&menus());
         let full = layout(&t, -1, &[]);
-        assert_eq!(full.children.len(), 3);
+        assert_eq!(full.children.len(), 4);
         for c in &full.children {
             assert_eq!(c.value_signature(), "(ia{sv}av)");
         }

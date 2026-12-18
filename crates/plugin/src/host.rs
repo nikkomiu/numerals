@@ -57,9 +57,9 @@ mod android {
     }
 }
 
-/// What the Android app lets the editor do with the system: the app's private folders, the
+/// What the mobile apps let the editor do with the system: the app's private folders, the
 /// share sheet, and the system file picker. The app crate installs one at startup.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub mod bridge {
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;

@@ -24,6 +24,7 @@ pub mod host;
 pub mod library;
 pub mod look;
 pub mod midi_profile;
+mod notes;
 pub mod packs;
 pub mod prefs;
 mod shared;

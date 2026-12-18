@@ -1,4 +1,4 @@
-//! The audio output: a cpal stream (Oboe underneath) that asks the engine for each block.
+//! The audio output: a cpal stream (Oboe or CoreAudio underneath). Shared with the iOS app that asks the engine for each block.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};

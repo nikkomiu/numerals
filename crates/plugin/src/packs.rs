@@ -3,6 +3,8 @@
 //! Three free packs can be downloaded from Settings, each from its own source over HTTPS. Any
 //! other `.sf2` file put in the folder shows up too. The chosen pack is loaded on a background
 //! thread and handed to the audio thread as a ready synthesizer (see [`crate::soundfont`]).
+//!
+//! The browser has no folder or threads; [`web`] keeps its packs instead.
 
 use crate::shared::Shared;
 use crate::soundfont::make_synth;
@@ -13,6 +15,9 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 
 /// A pack that can be downloaded.
 #[derive(Debug)]
@@ -26,6 +31,8 @@ pub struct KnownPack {
     pub size: u64,
     pub licence: &'static str,
     pub homepage: &'static str,
+    /// Whether a web page may download it: its server has to allow requests from other sites.
+    pub in_browser: bool,
 }
 
 pub const KNOWN: [KnownPack; 3] = [
@@ -37,6 +44,7 @@ pub const KNOWN: [KnownPack; 3] = [
         size: 32_319_396,
         licence: "GeneralUser GS License v2.0 (free to use)",
         homepage: "https://github.com/mrbumpy409/GeneralUser-GS",
+        in_browser: true,
     },
     KnownPack {
         id: "FluidR3_GM",
@@ -46,6 +54,7 @@ pub const KNOWN: [KnownPack; 3] = [
         size: 148_398_306,
         licence: "MIT",
         homepage: "https://github.com/pianobooster/fluid-soundfont",
+        in_browser: false,
     },
     KnownPack {
         id: "MuseScore_General",
@@ -55,14 +64,21 @@ pub const KNOWN: [KnownPack; 3] = [
         size: 215_614_036,
         licence: "MIT",
         homepage: "https://musescore.org/en/handbook/3/soundfonts-and-sfz-files",
+        in_browser: false,
     },
 ];
 
-/// The folder sound packs live in: in the settings folder on macOS and Windows, in the data
-/// folder on Linux. `NUMERALS_CONFIG_DIR` moves it with the settings.
+/// The folder sound packs live in: in the settings folder on macOS, Windows and Android (whose
+/// app has no home folder), in the data folder on Linux. `NUMERALS_CONFIG_DIR` moves it with the
+/// settings.
 pub fn packs_dir() -> PathBuf {
     if std::env::var_os("NUMERALS_CONFIG_DIR").is_some()
-        || cfg!(any(target_os = "macos", target_os = "windows"))
+        || cfg!(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "android",
+            target_os = "ios"
+        ))
     {
         return crate::app::config_dir().join("SoundFonts");
     }
@@ -88,6 +104,7 @@ pub struct PackInfo {
 }
 
 /// The known packs (installed or not), then any other `.sf2` files in the folder.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn list() -> Vec<PackInfo> {
     let dir = packs_dir();
     let mut out: Vec<PackInfo> = KNOWN
@@ -125,6 +142,35 @@ pub fn list() -> Vec<PackInfo> {
     out
 }
 
+/// The packs the browser can download (stored or not), then any other stored ones.
+#[cfg(target_arch = "wasm32")]
+pub fn list() -> Vec<PackInfo> {
+    let offered = || KNOWN.iter().filter(|k| k.in_browser);
+    let mut out: Vec<PackInfo> = offered()
+        .map(|k| PackInfo {
+            id: k.id.into(),
+            name: k.name.into(),
+            installed: web::has(k.id),
+            path: path_of(k.id),
+            known: Some(k),
+        })
+        .collect();
+    let mut others: Vec<PackInfo> = web::ids()
+        .into_iter()
+        .filter(|id| !offered().any(|k| k.id == id))
+        .map(|id| PackInfo {
+            name: id.replace(['_', '-'], " "),
+            path: path_of(&id),
+            id,
+            installed: true,
+            known: None,
+        })
+        .collect();
+    others.sort_by_key(|a| a.name.to_lowercase());
+    out.extend(others);
+    out
+}
+
 pub fn path_of(id: &str) -> PathBuf {
     packs_dir().join(format!("{id}.sf2"))
 }
@@ -152,6 +198,7 @@ impl Download {
 
 /// Download a known pack on a background thread, into a `.part` file that is checked (size,
 /// and that it reads as a SoundFont) and then renamed into place.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download(pack: &'static KnownPack) -> Arc<Download> {
     let d = Arc::new(Download::default());
     d.total.store(pack.size, Ordering::Relaxed);
@@ -169,13 +216,18 @@ pub fn download(pack: &'static KnownPack) -> Arc<Download> {
     d
 }
 
-fn part_path(pack: &KnownPack) -> PathBuf {
-    packs_dir().join(format!("{}.sf2.part", pack.id))
+/// Download a known pack into the browser's storage.
+#[cfg(target_arch = "wasm32")]
+pub fn download(pack: &'static KnownPack) -> Arc<Download> {
+    let d = Arc::new(Download::default());
+    d.total.store(pack.size, Ordering::Relaxed);
+    web::download(pack, d.clone());
+    d
 }
 
-#[cfg(target_arch = "wasm32")]
-fn fetch(_pack: &KnownPack, _d: &Download) -> Result<(), String> {
-    Err("Sound packs can't be downloaded in the browser.".into())
+#[cfg(not(target_arch = "wasm32"))]
+fn part_path(pack: &KnownPack) -> PathBuf {
+    packs_dir().join(format!("{}.sf2.part", pack.id))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -225,6 +277,14 @@ fn fetch(pack: &KnownPack, d: &Download) -> Result<(), String> {
 }
 
 /// Delete an installed pack.
+#[cfg(target_arch = "wasm32")]
+pub fn remove(id: &str) -> std::io::Result<()> {
+    web::remove(id);
+    Ok(())
+}
+
+/// Delete an installed pack.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn remove(id: &str) -> std::io::Result<()> {
     std::fs::remove_file(path_of(id))
 }
@@ -312,15 +372,29 @@ impl PackLoader {
                 *st = PackState::Loading(id.clone());
                 let state = self.state.clone();
                 let shared = shared.clone();
-                std::thread::Builder::new()
-                    .name("numerals-pack-load".into())
-                    .spawn(move || load(&id, &state, &shared))
-                    .ok();
+                spawn_load(id, state, shared);
             }
         }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_load(id: String, state: Arc<Mutex<PackState>>, shared: Arc<Shared>) {
+    std::thread::Builder::new()
+        .name("numerals-pack-load".into())
+        .spawn(move || load(&id, &state, &shared))
+        .ok();
+}
+
+#[cfg(target_arch = "wasm32")]
+fn spawn_load(id: String, state: Arc<Mutex<PackState>>, shared: Arc<Shared>) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let font = web::read(&id).await;
+        finish_load(&id, font, &state, &shared);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn load(id: &str, state: &Mutex<PackState>, shared: &Shared) {
     let path = path_of(id);
     let font = std::fs::File::open(&path)
@@ -328,6 +402,16 @@ fn load(id: &str, state: &Mutex<PackState>, shared: &Shared) {
         .and_then(|f| {
             SoundFont::new(&mut std::io::BufReader::new(f)).map_err(|e| format!("{e:?}"))
         });
+    finish_load(id, font.map(Arc::new), state, shared);
+}
+
+/// Hand a pack that has been read (or why it couldn't be) to the audio thread.
+fn finish_load(
+    id: &str,
+    font: Result<Arc<SoundFont>, String>,
+    state: &Mutex<PackState>,
+    shared: &Shared,
+) {
     let mut st = state.lock();
     // Another pack may have been picked meanwhile.
     if !matches!(&*st, PackState::Loading(l) if l == id) {
@@ -335,7 +419,6 @@ fn load(id: &str, state: &Mutex<PackState>, shared: &Shared) {
     }
     match font {
         Ok(font) => {
-            let font = Arc::new(font);
             let mut presets: Vec<Preset> = font
                 .get_presets()
                 .iter()

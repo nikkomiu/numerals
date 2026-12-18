@@ -13,9 +13,14 @@ name: Release
 # ANDROID_KEYSTORE (base64), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD
 # in the android-release environment, which only v* tags can use.
 #
-# Desktop releases are unsigned (macOS gets an ad-hoc signature) until these secrets exist; the signing
-# steps are skipped without them:
-#   macOS:   MACOS_CERTIFICATE_P12 (base64 .p12 holding the Developer ID Application and
+# The iOS app is signed and uploaded to TestFlight; it is not attached to the GitHub release.
+#
+# Releases are unsigned (macOS gets an ad-hoc signature) and iOS is skipped until these secrets
+# exist. packaging/SIGNING.md explains how to create them.
+#   iOS (ios-release environment): IOS_CERTIFICATE_P12, IOS_CERTIFICATE_PASSWORD,
+#            IOS_PROVISIONING_PROFILE, APPSTORE_API_KEY, APPSTORE_API_KEY_ID,
+#            APPSTORE_API_ISSUER_ID.
+#   macOS (macos-release environment): MACOS_CERTIFICATE_P12 (base64 .p12 holding the Developer ID Application and
 #            Installer certificates), MACOS_CERTIFICATE_PASSWORD, MACOS_APP_IDENTITY,
 #            MACOS_INSTALLER_IDENTITY; to notarize also APPLE_ID, APPLE_TEAM_ID and
 #            APPLE_APP_PASSWORD (an app-specific password).
@@ -67,6 +72,8 @@ jobs:
             os: windows-latest
             asset: windows-x86_64
     runs-on: ${{ matrix.os }}
+    # Holds the Apple secrets, which only v* tags can use.
+    environment: ${{ matrix.name == 'macOS' && 'macos-release' || '' }}
     defaults:
       run:
         shell: bash
@@ -114,8 +121,6 @@ jobs:
                 target/x86_64-apple-darwin/release/numerals \
                 target/aarch64-apple-darwin/release/numerals
               .github/scripts/macos-app.sh target/numerals-universal dist/stage "$VERSION"
-              # Ad-hoc signature, so the bundle is consistent (release builds are not notarized).
-              codesign --force --deep --sign - dist/stage/Numerals.app
               ;;
             Windows)
               cargo build -p numerals-app --release --locked
@@ -142,6 +147,27 @@ jobs:
               /tr http://timestamp.digicert.com /td sha256 $f
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
+      # Before packaging, so the zip and the installer both hold the signed app and plugin.
+      - name: Import the macOS signing certificates
+        if: runner.os == 'macOS' && env.MACOS_CERTIFICATE_P12 != ''
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          kc="$(.github/scripts/apple-keychain.sh signing)"
+          if [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
+            xcrun notarytool store-credentials numerals-notary --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$kc"
+            echo "MACOS_NOTARY_PROFILE=numerals-notary" >> "$GITHUB_ENV"
+          fi
+      - name: Sign the macOS app and plugin
+        if: runner.os == 'macOS'
+        env:
+          MACOS_APP_IDENTITY: ${{ secrets.MACOS_APP_IDENTITY }}
+        run: .github/scripts/macos-sign.sh dist/stage/Numerals.app target/bundled/Numerals.clap
       - name: Package
         run: |
           mkdir -p dist/stage
@@ -157,30 +183,6 @@ jobs:
           esac
 
       # macOS installer: Numerals-<version>.pkg in a .dmg.
-      - name: Import the macOS signing certificates
-        if: runner.os == 'macOS' && env.MACOS_CERTIFICATE_P12 != ''
-        env:
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          kc="$RUNNER_TEMP/signing.keychain-db"
-          kcpass="$(uuidgen)"
-          security create-keychain -p "$kcpass" "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p "$kcpass" "$kc"
-          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERTIFICATE_PASSWORD" \
-            -T /usr/bin/codesign -T /usr/bin/productsign
-          rm "$RUNNER_TEMP/cert.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" >/dev/null
-          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
-          if [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
-            xcrun notarytool store-credentials numerals-notary --apple-id "$APPLE_ID" \
-              --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --keychain "$kc"
-            echo "MACOS_NOTARY_PROFILE=numerals-notary" >> "$GITHUB_ENV"
-          fi
       - name: Build the macOS installer
         if: runner.os == 'macOS'
         env:
@@ -262,6 +264,61 @@ jobs:
           name: Numerals-android-arm64
           path: Numerals-*.apk
           if-no-files-found: error
+
+  ios:
+    name: Build (iOS) and upload to TestFlight
+    needs: check-version
+    runs-on: macos-26
+    # Holds the Apple secrets, which only v* tags can use.
+    environment: ios-release
+    env:
+      IOS_CERTIFICATE_P12: ${{ secrets.IOS_CERTIFICATE_P12 }}
+    steps:
+      - name: Check for signing secrets
+        if: env.IOS_CERTIFICATE_P12 == ''
+        run: echo "::notice::No iOS signing secrets, so nothing was built or uploaded."
+      - uses: actions/checkout@v5
+        if: env.IOS_CERTIFICATE_P12 != ''
+        with:
+          # The app icon is stored in Git LFS.
+          lfs: true
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.IOS_CERTIFICATE_P12 != ''
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        if: env.IOS_CERTIFICATE_P12 != ''
+      - name: Build and sign the app
+        if: env.IOS_CERTIFICATE_P12 != ''
+        env:
+          P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          kc="$(.github/scripts/apple-keychain.sh ios-signing)"
+          identity="$(security find-identity -v -p codesigning "$kc" | awk '/Apple Distribution/ {print $2; exit}')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::IOS_CERTIFICATE_P12 holds no valid Apple Distribution identity"
+            exit 1
+          fi
+          echo "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/numerals.mobileprovision"
+          # App Store Connect wants a higher build number on every upload, re-runs included.
+          IOS_SIGN_IDENTITY="$identity" IOS_PROFILE="$RUNNER_TEMP/numerals.mobileprovision" \
+            IOS_BUILD_NUMBER="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" packaging/ios/build.sh --device
+      - name: Upload to TestFlight
+        if: env.IOS_CERTIFICATE_P12 != ''
+        env:
+          APPSTORE_API_KEY: ${{ secrets.APPSTORE_API_KEY }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+        run: |
+          # Where altool looks for the key.
+          keys="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys"
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$APPSTORE_API_KEY" > "$keys/AuthKey_$APPSTORE_API_KEY_ID.p8"
+          xcrun altool --upload-app --type ios --file packaging/ios/build/Numerals.ipa \
+            --apiKey "$APPSTORE_API_KEY_ID" --apiIssuer "$APPSTORE_API_ISSUER_ID"
 
   web:
     name: Build (web)

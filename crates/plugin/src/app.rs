@@ -22,6 +22,19 @@ pub struct Settings {
     pub prefs: UiPrefs,
     /// The song file last opened or saved, for the title and the next Save.
     pub last_file: Option<PathBuf>,
+    /// Songs opened or saved lately, newest first, for the welcome screen.
+    pub recent: Vec<PathBuf>,
+}
+
+/// How many recent songs are remembered.
+const RECENT_MAX: usize = 10;
+
+/// Held while the settings file is read and written back, which both the UI thread and the
+/// autosave thread do.
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn settings_lock() -> std::sync::MutexGuard<'static, ()> {
+    SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The folder for settings and the autosaved session.
@@ -29,7 +42,7 @@ pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("NUMERALS_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     if let Some(b) = crate::host::bridge::get() {
         return b.files_dir();
     }
@@ -115,6 +128,36 @@ impl Settings {
         }
         out
     }
+}
+
+/// Put `file` at the front of the recent list, once.
+fn push_recent(recent: &mut Vec<PathBuf>, file: &Path) {
+    recent.retain(|p| p != file);
+    recent.insert(0, file.to_path_buf());
+    recent.truncate(RECENT_MAX);
+}
+
+/// Remember a song that was opened or saved. The browser keeps files only until the page
+/// closes, so it remembers none.
+pub fn add_recent(file: &Path) {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    let _lock = settings_lock();
+    let path = settings_path();
+    let mut s = Settings::load_from(&path);
+    push_recent(&mut s.recent, file);
+    let _ = s.save_to(&path);
+}
+
+/// The recent songs that are still there, newest first.
+pub fn recent_files() -> Vec<PathBuf> {
+    if cfg!(target_arch = "wasm32") {
+        return Vec::new();
+    }
+    let mut recent = Settings::load_from(&settings_path()).recent;
+    recent.retain(|p| p.is_file());
+    recent
 }
 
 /// Write through a temporary file, so a crash never leaves half a file.
@@ -313,6 +356,7 @@ pub fn save_session(song: &numerals_model::Song) -> std::io::Result<()> {
 /// Save the layout preferences and last file into the settings file, keeping device choices
 /// as saved.
 pub fn save_prefs(prefs: &UiPrefs, last_file: Option<&Path>) -> std::io::Result<()> {
+    let _lock = settings_lock();
     let path = settings_path();
     let mut s = Settings::load_from(&path);
     s.prefs = prefs.clone();
@@ -323,6 +367,7 @@ pub fn save_prefs(prefs: &UiPrefs, last_file: Option<&Path>) -> std::io::Result<
 /// Save only the layout preferences, leaving the rest of the settings file (the standalone
 /// app's devices and last file) as it is. The plugin uses this.
 pub fn save_prefs_only(prefs: &UiPrefs) -> std::io::Result<()> {
+    let _lock = settings_lock();
     let path = settings_path();
     let mut s = Settings::load_from(&path);
     if s.prefs == *prefs {
@@ -495,6 +540,18 @@ mod tests {
         std::fs::write(&path, r#"{"midi_input":"X","unknown":1}"#).unwrap();
         assert_eq!(Settings::load_from(&path).midi_input.as_deref(), Some("X"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recent_files_are_newest_first_and_capped() {
+        let mut recent = Vec::new();
+        for i in 0..RECENT_MAX + 3 {
+            push_recent(&mut recent, Path::new(&format!("{i}.numerals")));
+        }
+        assert_eq!(recent.len(), RECENT_MAX);
+        push_recent(&mut recent, Path::new("5.numerals"));
+        assert_eq!(recent[0], Path::new("5.numerals"));
+        assert_eq!(recent.iter().filter(|p| **p == recent[0]).count(), 1);
     }
 
     #[test]

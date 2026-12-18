@@ -106,8 +106,8 @@ Screenshots and other images are stored with [Git LFS](https://git-lfs.com); run
 
 Push a tag that matches the workspace version, such as `v0.2.0`. The release workflow builds,
 tests and validates the plugin on Linux, macOS and Windows, builds the installers, and publishes
-them with checksums. Releases are unsigned until the signing secrets listed at the top of
-[`release.yml`](.github/workflows/release.yml) are set.
+them with checksums, and uploads the iOS app to TestFlight. Releases are unsigned (and iOS is
+skipped) until the signing secrets exist; see [`packaging/SIGNING.md`](packaging/SIGNING.md).
 
 ## Licence
 

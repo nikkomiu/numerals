@@ -13,5 +13,7 @@ work: browsers will not load WebAssembly from file:// addresses.
 
 Your song and settings are kept in the browser's local storage for the address you serve it from.
 Files you open come from the browser's file chooser, and files you save are downloaded.
+Sound packs are kept in the browser's cache storage, which needs https:// or localhost;
+without it a pack lasts until the page is closed.
 
 Source and license: https://github.com/nikkomiu/numerals (GPL-3.0-or-later)

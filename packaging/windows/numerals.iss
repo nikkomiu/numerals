@@ -8,6 +8,13 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+
+; VersionInfoVersion takes numbers only, so drop a pre-release suffix such as -beta.1.
+#if Pos("-", AppVersion) > 0
+  #define NumericVersion Copy(AppVersion, 1, Pos("-", AppVersion) - 1)
+#else
+  #define NumericVersion AppVersion
+#endif
 #ifndef Stage
   #define Stage "..\..\dist\stage"
 #endif
@@ -26,7 +33,7 @@ AppPublisherURL=https://github.com/nikkomiu/numerals
 AppSupportURL=https://github.com/nikkomiu/numerals/issues
 AppUpdatesURL=https://github.com/nikkomiu/numerals/releases
 AppCopyright=Copyright (C) the Numerals contributors. GPL-3.0-or-later.
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumericVersion}
 DefaultDirName={autopf}\Numerals
 DefaultGroupName=Numerals
 DisableProgramGroupPage=yes

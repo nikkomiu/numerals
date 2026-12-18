@@ -36,11 +36,12 @@ pub enum WinCmd {
 }
 
 /// Running on a phone: no window to move or close, and no room for the app mark and name.
-pub const MOBILE: bool = cfg!(target_os = "android");
+pub const MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 /// Whether the app bar draws its own window buttons.
 pub const OWN_BUTTONS: bool = !cfg!(any(
     target_os = "macos",
     target_os = "android",
+    target_os = "ios",
     target_arch = "wasm32"
 ));
 /// Whether the editor offers its own resize edges.
