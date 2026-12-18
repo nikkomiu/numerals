@@ -16,6 +16,13 @@ pub enum Icon {
     Stop,
     Plus,
     Minus,
+    /// An arrow up and an arrow down: move earlier and later.
+    Up,
+    Down,
+    /// A pencil: rename.
+    Edit,
+    /// A bin: remove.
+    Trash,
     Link,
     SidebarRight,
     /// A circled "i": the chord inspector.
@@ -79,6 +86,40 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
         }
         Icon::Minus => {
             line(at(-5.5, 0.0), at(5.5, 0.0));
+        }
+        Icon::Up => {
+            line(at(0.0, 5.5), at(0.0, -5.0));
+            poly(vec![at(-4.0, -1.0), at(0.0, -5.5), at(4.0, -1.0)], false);
+        }
+        Icon::Down => {
+            line(at(0.0, -5.5), at(0.0, 5.0));
+            poly(vec![at(-4.0, 1.0), at(0.0, 5.5), at(4.0, 1.0)], false);
+        }
+        Icon::Edit => {
+            poly(
+                vec![
+                    at(3.5, -6.0),
+                    at(6.0, -3.5),
+                    at(-3.0, 5.5),
+                    at(-6.5, 6.5),
+                    at(-5.5, 3.0),
+                ],
+                true,
+            );
+            line(at(1.0, -3.5), at(3.5, -1.0));
+        }
+        Icon::Trash => {
+            line(at(-6.0, -3.5), at(6.0, -3.5));
+            poly(
+                vec![at(-2.0, -3.5), at(-2.0, -6.0), at(2.0, -6.0), at(2.0, -3.5)],
+                false,
+            );
+            poly(
+                vec![at(-4.5, -3.5), at(-3.8, 6.0), at(3.8, 6.0), at(4.5, -3.5)],
+                false,
+            );
+            line(at(-1.4, -0.5), at(-1.4, 3.5));
+            line(at(1.4, -0.5), at(1.4, 3.5));
         }
         Icon::Link => {
             let r = 3.2;

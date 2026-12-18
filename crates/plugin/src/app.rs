@@ -29,6 +29,10 @@ pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("NUMERALS_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
+    #[cfg(target_os = "android")]
+    if let Some(b) = crate::host::bridge::get() {
+        return b.files_dir();
+    }
     let home = || {
         std::env::var_os("HOME")
             .map(PathBuf::from)

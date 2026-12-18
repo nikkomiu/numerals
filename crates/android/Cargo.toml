@@ -1,0 +1,30 @@
+[package]
+name = "numerals-android"
+description = "Numerals for Android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# `libnumerals_android.so`, loaded by NumeralsActivity. Built with `packaging/android/build.sh`.
+crate-type = ["cdylib"]
+
+# Everything is Android-only, so the rest of the workspace builds this crate as an empty library.
+[target.'cfg(target_os = "android")'.dependencies]
+numerals = { path = "../plugin" }
+egui = "0.37"
+eframe = { version = "0.37", default-features = false, features = [
+    "android-native-activity",
+    "glow",
+    "default_fonts",
+] }
+android-activity = { version = "0.6", features = ["native-activity"] }
+cpal = "0.18"
+jni = "0.21"
+ndk-context = "0.1"
+log = "0.4"
+android_logger = "0.15"

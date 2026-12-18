@@ -1,14 +1,14 @@
-//! The key picker: one button that opens a circle of fifths. Major keys sit on the outer ring,
+//! The key picker: a circle of fifths. Major keys sit on the outer ring,
 //! their relative minors on the inner ring, and the other modes are pills underneath.
 
 use super::theme::*;
-use super::widgets::{caption, pill};
+use super::widgets::caption;
 use egui::epaint::Mesh;
 use egui::{Align2, Color32, FontId, Pos2, Sense, Stroke, Vec2, vec2};
 use numerals_theory::{Key, Mode};
 use std::f32::consts::{PI, TAU};
 
-const SIZE: f32 = 290.0;
+pub(super) const SIZE: f32 = 290.0;
 const R_OUT: f32 = 140.0;
 const R_MID: f32 = 100.0;
 const R_IN: f32 = 64.0;
@@ -62,115 +62,28 @@ pub fn signature(key: &Key) -> String {
     }
 }
 
-/// The picker button and its popup. Returns the new key when one is chosen.
-pub fn key_picker(
-    ui: &mut egui::Ui,
-    full: egui::Rangef,
-    key: Key,
-    blur: &super::blur::Blur,
-) -> Option<Key> {
-    let r = super::widgets::bar_cell(ui, 150.0, full, egui::Sense::click(), false)
-        .on_hover_text("Key: pick on the circle of fifths");
-    ui.painter().text(
-        r.rect.left_center() + vec2(12.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        format!("{}  {}", key.tonic_name(), key.mode.name()),
-        egui::FontId::proportional(14.0),
-        text(),
-    );
-    // A chevron at the right of the cell.
-    let c = r.rect.right_center() - vec2(14.0, 0.0);
-    super::icons::paint(
-        ui.painter(),
-        egui::Rect::from_center_size(c, Vec2::splat(12.0)),
-        super::icons::Icon::Chevron,
-        text_muted(),
-    );
+/// The circle of fifths and the modes under it, for a popup. Returns the new key when one is
+/// chosen.
+pub fn key_body(ui: &mut egui::Ui, key: Key) -> Option<Key> {
     let mut picked = None;
-    // Frosted glass, as the inspector is: the popup's own fill is dropped, and the backdrop
-    // blur and a tint are painted under its contents once its size is known.
-    let frame = egui::Frame::popup(&ui.ctx().global_style()).fill(Color32::TRANSPARENT);
-    let margin = frame.inner_margin;
-    let radius = frame.corner_radius;
-    egui::Popup::from_toggle_button_response(&r)
-        .align(egui::RectAlign::BOTTOM)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .gap(6.0)
-        .frame(frame)
-        .show(|ui| {
-            let painter = ui.painter().clone();
-            let (blur_slot, tint_slot) = (
-                painter.add(egui::Shape::Noop),
-                painter.add(egui::Shape::Noop),
-            );
-            ui.set_width(SIZE + 8.0);
-            ui.vertical_centered(|ui| {
-                if let Some(k) = circle(ui, key) {
-                    picked = Some(k);
-                }
-            });
-            ui.add_space(8.0);
-            // The modes, in a darker well, each row centred.
-            egui::Frame::new()
-                .fill(bg())
-                .stroke(egui::Stroke::new(1.0, border()))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(8, 10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.vertical_centered(|ui| caption(ui, "Mode"));
-                    ui.add_space(2.0);
-                    let gap = 4.0;
-                    let width = ui.available_width();
-                    let font = egui::FontId::proportional(13.0);
-                    let pill_w = |ui: &egui::Ui, m: Mode| {
-                        ui.painter()
-                            .layout_no_wrap(m.name().into(), font.clone(), text())
-                            .size()
-                            .x
-                            + 22.0
-                    };
-                    let mut rows: Vec<(Vec<Mode>, f32)> = vec![(Vec::new(), 0.0)];
-                    for m in Mode::ALL {
-                        let w = pill_w(ui, m);
-                        let (row, rw) = rows.last_mut().unwrap();
-                        let next = if row.is_empty() { w } else { *rw + gap + w };
-                        if next > width && !row.is_empty() {
-                            rows.push((vec![m], w));
-                        } else {
-                            row.push(m);
-                            *rw = next;
-                        }
-                    }
-                    for (row, rw) in rows {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(gap, 6.0);
-                            ui.add_space(((width - rw) / 2.0).max(0.0));
-                            for m in row {
-                                if pill(ui, key.mode == m, m.name()).clicked() && m != key.mode {
-                                    picked = Some(Key::new(key.tonic, m));
-                                }
-                            }
-                        });
-                    }
-                });
-            let area = ui.min_rect().expand2(vec2(
-                f32::from(margin.left + margin.right) / 2.0,
-                f32::from(margin.top + margin.bottom) / 2.0,
-            ));
-            let works = blur.works();
-            if works {
-                painter.set(blur_slot, blur.shape(area, 1.0));
-            }
-            painter.set(
-                tint_slot,
-                egui::Shape::rect_filled(
-                    area,
-                    radius,
-                    with_alpha(bg(), if works { inspector_alpha() } else { 250 }),
-                ),
-            );
-        });
+    ui.vertical_centered(|ui| {
+        if let Some(k) = circle(ui, key) {
+            picked = Some(k);
+        }
+    });
+    ui.add_space(8.0);
+    // The modes, in a darker well, each row centred.
+    super::widgets::well(ui, |ui| {
+        ui.vertical_centered(|ui| caption(ui, "Mode"));
+        ui.add_space(2.0);
+        let items: Vec<(Mode, String)> = Mode::ALL
+            .into_iter()
+            .map(|m| (m, m.name().to_string()))
+            .collect();
+        if let Some(m) = super::widgets::pill_rows(ui, &items, key.mode) {
+            picked = Some(Key::new(key.tonic, m));
+        }
+    });
     picked
 }
 

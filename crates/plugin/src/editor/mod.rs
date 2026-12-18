@@ -30,14 +30,16 @@ mod themes;
 mod widgets;
 
 use crate::NumeralsParams;
+use crate::host::{EditorState, RepaintNotifier};
 use crate::prefs::UiPrefs;
 use crate::shared::{AuditionMsg, Shared};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
+#[cfg(not(target_os = "android"))]
 use nice_plug::prelude::ResizeHint;
+#[cfg(not(target_os = "android"))]
 use nice_plug_egui::{
-    EguiEditor, EguiEditorState, EguiNiceSettings, Frame, KeyCapture, NiceEguiApp, RepaintNotifier,
-    create_egui_editor,
+    EguiEditor, EguiNiceSettings, Frame, KeyCapture, NiceEguiApp, create_egui_editor,
 };
 use numerals_model::{ChordEvent, Content, History, MelodyNote, Song, edit};
 use numerals_theory::{Chord, Key, voice};
@@ -46,15 +48,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Instant;
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const DEFAULT_SIZE: LogicalSize<f32> = LogicalSize::new(1180.0, 800.0);
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const MIN_SIZE: LogicalSize<f32> = LogicalSize::new(780.0, 500.0);
 
-pub fn default_state() -> Arc<EguiEditorState> {
-    EguiEditorState::from_size(DEFAULT_SIZE, 1.0)
+#[cfg(not(target_os = "android"))]
+pub fn default_state() -> Arc<EditorState> {
+    EditorState::from_size(DEFAULT_SIZE, 1.0)
 }
 
+#[cfg(target_os = "android")]
+pub fn default_state() -> Arc<EditorState> {
+    Arc::default()
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn create(
-    state: Arc<EguiEditorState>,
+    state: Arc<EditorState>,
     repaint: RepaintNotifier,
     mut app: NumeralsEditor,
 ) -> Option<EguiEditor<NumeralsEditor>> {
@@ -65,6 +76,12 @@ pub fn create(
         ..Default::default()
     };
     create_egui_editor(state, repaint, settings, app)
+}
+
+/// The app's background colour, for whatever a host draws around the editor.
+#[cfg(target_os = "android")]
+pub(crate) fn background() -> egui::Color32 {
+    theme::bg()
 }
 
 pub use crate::prefs::PaletteTab;
@@ -143,14 +160,10 @@ pub struct NumeralsEditor {
     renaming: Option<(numerals_model::SectionId, String)>,
     /// Focus the rename field on its next frame.
     rename_focus: bool,
-    /// A section pill being dragged to a new place.
-    section_drag: Option<usize>,
     /// The user's own progressions (see [`crate::library`]).
     library: Vec<numerals_model::CustomProgression>,
     /// The new-progression form, while open.
     prog_form: Option<panels::ProgressionForm>,
-    /// The open sections dropdown.
-    section_menu: Option<sections::SectionMenu>,
     message: Option<(String, Instant)>,
     staff_id: Option<egui::Id>,
     staff_focused: bool,
@@ -203,6 +216,8 @@ pub struct NumeralsEditor {
     shortcut_ui: shortcuts_ui::ShortcutUi,
     /// Where the pointer was last while a right-button drag erases melody notes.
     melody_erase: Option<egui::Pos2>,
+    /// The "remove this section?" question is showing.
+    confirm_remove: bool,
     /// Whether this erase stroke is already one step in the undo history.
     erase_recorded: bool,
 
@@ -257,10 +272,8 @@ impl NumeralsEditor {
             find_focus: false,
             renaming: None,
             rename_focus: false,
-            section_drag: None,
             library: Vec::new(),
             prog_form: None,
-            section_menu: None,
             message: None,
             staff_id: None,
             staff_focused: false,
@@ -295,6 +308,7 @@ impl NumeralsEditor {
             keymap_src: Default::default(),
             shortcut_ui: Default::default(),
             melody_erase: None,
+            confirm_remove: false,
             erase_recorded: false,
             record: record::Record::new(),
             held_bits: 0,
@@ -625,6 +639,42 @@ impl NumeralsEditor {
     }
 }
 
+/// What the desktop window passes to each frame; Android has none.
+#[cfg(not(target_os = "android"))]
+type Native = Frame;
+#[cfg(target_os = "android")]
+type Native = ();
+
+/// The window the system menu and the window frame attach to. Android has no such window, and
+/// is built without the `standalone` feature, which makes any value do.
+#[cfg(not(target_os = "android"))]
+macro_rules! native_window {
+    ($frame:expr) => {
+        $frame.baseview_window()
+    };
+}
+#[cfg(target_os = "android")]
+macro_rules! native_window {
+    ($frame:expr) => {{
+        let _ = &$frame;
+        &()
+    }};
+}
+
+/// Hand the Space key to the host while the song is linked to its transport.
+#[cfg(not(target_os = "android"))]
+fn set_key_capture(frame: &mut Frame, linked: bool) {
+    frame.set_key_capture(if linked {
+        KeyCapture::IgnoreKeys(vec![nice_plug_egui::Key::Character(" ".into())])
+    } else {
+        KeyCapture::CaptureAll
+    });
+}
+
+#[cfg(target_os = "android")]
+fn set_key_capture(_frame: &mut (), _linked: bool) {}
+
+#[cfg(not(target_os = "android"))]
 impl NiceEguiApp for NumeralsEditor {
     fn build(
         &mut self,
@@ -632,6 +682,28 @@ impl NiceEguiApp for NumeralsEditor {
         nice_gui_ctx: GuiContext,
         _frame: &mut Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
+        self.setup(egui_ctx, nice_gui_ctx);
+        Ok(())
+    }
+
+    fn editor_closed(&mut self) {
+        self.teardown();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame) {
+        self.frame_ui(ui, frame);
+    }
+}
+
+impl NumeralsEditor {
+    /// Tell the editor how to ask for another frame. The desktop window does this in `create`.
+    #[cfg(target_os = "android")]
+    pub(crate) fn attach(&mut self, repaint: RepaintNotifier) {
+        self.repaint = Some(repaint);
+    }
+
+    /// A window opened: fonts, theme and the first song.
+    pub(crate) fn setup(&mut self, egui_ctx: egui::Context, nice_gui_ctx: GuiContext) {
         egui_ctx.set_fonts(crate::fonts::definitions());
         // A new window has a new GL context.
         self.dialog_blur = blur::Blur::default();
@@ -665,10 +737,10 @@ impl NiceEguiApp for NumeralsEditor {
         self.shared
             .input_listen
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(())
     }
 
-    fn editor_closed(&mut self) {
+    /// The window closed: save, and stop listening for MIDI.
+    pub(crate) fn teardown(&mut self) {
         self.gui = None;
         self.device.close();
         if self.standalone {
@@ -686,7 +758,8 @@ impl NiceEguiApp for NumeralsEditor {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut Frame) {
+    /// One frame of the editor.
+    pub(crate) fn frame_ui(&mut self, ui: &mut egui::Ui, frame: &mut Native) {
         self.sync_generation();
         self.poll_dialogs();
         let version = self.shared.store.version();
@@ -700,7 +773,7 @@ impl NiceEguiApp for NumeralsEditor {
                 self.system_menu_tried = true;
                 let menus = menus::model(&self.menu_state(&song));
                 self.system_menu = sysmenu::SystemMenu::install(
-                    frame.baseview_window(),
+                    native_window!(frame),
                     &menus,
                     self.repaint.clone(),
                 );
@@ -726,11 +799,7 @@ impl NiceEguiApp for NumeralsEditor {
         let song = self.shared.store.song();
 
         // While linked, Space goes to the host so its own play/stop works.
-        frame.set_key_capture(if song.linked {
-            KeyCapture::IgnoreKeys(vec![nice_plug_egui::Key::Character(" ".into())])
-        } else {
-            KeyCapture::CaptureAll
-        });
+        set_key_capture(frame, song.linked);
 
         // Hover is reported while drawing and shown on the next frame: draw that frame now.
         let hovered = keyboard::take_hovered(ui.ctx());
@@ -759,9 +828,6 @@ impl NiceEguiApp for NumeralsEditor {
         }
         let bar = bar.show(ui, |ui| self.app_bar(ui, &song));
         self.bar_height = bar.response.rect.height();
-        egui::Panel::top("section_bar")
-            .frame(bar_frame(theme::surface(), 6))
-            .show(ui, |ui| self.section_bar(ui, &song));
         egui::Panel::bottom("status")
             .exact_size(32.0)
             .frame(bar_frame(theme::bg(), 0))
@@ -850,13 +916,8 @@ impl NiceEguiApp for NumeralsEditor {
             let cmds = std::mem::take(&mut self.win_cmds);
             let pointer = ctx.input(|i| i.pointer.latest_pos());
             let ppp = ctx.pixels_per_point();
-            self.chrome.frame(
-                frame.baseview_window(),
-                self.bar_height,
-                pointer,
-                ppp,
-                &cmds,
-            );
+            self.chrome
+                .frame(native_window!(frame), self.bar_height, pointer, ppp, &cmds);
             if self.chrome.tracking() {
                 ctx.request_repaint();
             }

@@ -383,49 +383,6 @@ pub fn window_button(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
     r.on_hover_text(tip)
 }
 
-/// A segmented control of icons, each with a tooltip. Returns true when the value changed.
-pub fn icon_segmented<T: PartialEq + Copy>(
-    ui: &mut Ui,
-    value: &mut T,
-    options: &[(T, Icon, &str)],
-) -> bool {
-    let mut changed = false;
-    let seg = vec2(32.0, 26.0);
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(seg.x * options.len() as f32, seg.y), Sense::hover());
-    let p = ui.painter().clone();
-    p.rect(
-        rect,
-        CornerRadius::same(RADIUS),
-        surface_2(),
-        Stroke::new(1.0, border()),
-        StrokeKind::Inside,
-    );
-    for (i, (v, icon, tip)) in options.iter().enumerate() {
-        let r = egui::Rect::from_min_size(rect.min + vec2(seg.x * i as f32, 0.0), seg);
-        let resp = ui
-            .interact(r, ui.scope_id().with(("iseg", i)), Sense::click())
-            .on_hover_text(*tip);
-        let on = *value == *v;
-        if on {
-            p.rect_filled(r.shrink(2.0), CornerRadius::same(RADIUS - 2), primary());
-        } else if resp.hovered() {
-            p.rect_filled(r.shrink(2.0), CornerRadius::same(RADIUS - 2), surface_3());
-        }
-        icons::paint(
-            &p,
-            egui::Rect::from_center_size(r.center(), Vec2::splat(15.0)),
-            *icon,
-            if on { Color32::WHITE } else { text_muted() },
-        );
-        if resp.clicked() && !on {
-            *value = *v;
-            changed = true;
-        }
-    }
-    changed
-}
-
 /// Drag or click on `track` to set a `0.0..=1.0` value; double-click resets to `reset`.
 fn slider_input(r: &mut Response, track: egui::Rect, value: &mut f32, reset: f32) {
     if r.double_clicked() {
@@ -814,118 +771,181 @@ pub fn record_button(ui: &mut Ui, armed: bool, pulse: f32, dimmed: bool) -> Resp
     r
 }
 
-/// The tempo: a bar cell that reads "96 BPM". Drag left or right to change it, or click to type
-/// a value; "BPM" stays in place while typing. Returns the new tempo when it changed.
-pub fn tempo_field(
+/// A bar cell with a name over a smaller line of detail, and a chevron: the app bar's dropdowns.
+/// Lit while its popup is open.
+pub fn two_line_cell(
     ui: &mut Ui,
+    w: f32,
     full: egui::Rangef,
-    value: f32,
-    range: std::ops::RangeInclusive<f32>,
-    tip: &str,
-) -> Option<f32> {
-    #[derive(Clone, Default)]
-    struct State {
-        editing: Option<String>,
-        focus: bool,
-        drag: f32,
-    }
-    let id = ui.next_auto_id().with("tempo");
-    let mut st: State = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    let editing = st.editing.is_some();
-    let r = bar_cell(ui, 96.0, full, Sense::click_and_drag(), editing);
+    title: &str,
+    detail: &str,
+) -> Response {
+    let r = bar_cell(ui, w, full, Sense::click(), false);
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r));
     let rect = r.rect;
-    let fmt = |v: f32| {
-        if (v - v.round()).abs() < 0.05 {
-            format!("{v:.0}")
-        } else {
-            format!("{v:.1}")
-        }
-    };
-    let mut out = None;
-    // "BPM" and a gap before it.
-    let suffix_w = 38.0;
-    let font = FontId::proportional(15.0);
-    let suffix_pos = egui::pos2(rect.right() - 10.0, rect.center().y);
-    ui.painter().text(
-        suffix_pos,
-        Align2::RIGHT_CENTER,
-        "BPM",
-        font.clone(),
+    if open {
+        let p = ui.painter();
+        p.rect_filled(rect.shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, bg());
+        p.hline(
+            rect.x_range().shrink(1.0),
+            rect.bottom() - 1.0,
+            Stroke::new(2.0, purple(4)),
+        );
+    }
+    let clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 26.0, rect.bottom()));
+    let p = ui.painter().with_clip_rect(clip);
+    let x = rect.left() + 12.0;
+    p.text(
+        egui::pos2(x, rect.center().y - 8.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(14.5),
+        text(),
+    );
+    p.text(
+        egui::pos2(x, rect.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        detail,
+        FontId::proportional(11.0),
         text_muted(),
     );
-    if let Some(text) = &mut st.editing {
-        let field = egui::Rect::from_min_max(
-            rect.min + vec2(8.0, 0.0),
-            egui::pos2(rect.right() - 10.0 - suffix_w, rect.max.y),
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(field)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
-        let te = child.add(
-            egui::TextEdit::singleline(text)
-                .id(id.with("text"))
-                .frame(egui::Frame::NONE)
-                .font(font.clone())
-                .align(Align2::RIGHT_CENTER)
-                .desired_width(field.width())
-                .char_limit(6),
-        );
-        if std::mem::take(&mut st.focus) {
-            te.request_focus();
-            if let Some(mut s) = egui::text_edit::TextEditState::load(ui.ctx(), te.id) {
-                s.cursor
-                    .set_char_range(Some(egui::text::CCursorRange::select_all_str(text)));
-                s.store(ui.ctx(), te.id);
+    icons::paint(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), Vec2::splat(12.0)),
+        Icon::Chevron,
+        text_muted(),
+    );
+    r
+}
+
+/// A popup under `r` in frosted glass, as the inspector is: its own fill is dropped, and the
+/// backdrop blur and a tint are painted under its contents once its size is known.
+pub fn frosted_popup(
+    r: &Response,
+    blur: &super::blur::Blur,
+    width: f32,
+    add: impl FnOnce(&mut Ui),
+) {
+    let frame = egui::Frame::popup(&r.ctx.global_style()).fill(Color32::TRANSPARENT);
+    let margin = frame.inner_margin;
+    let radius = frame.corner_radius;
+    egui::Popup::from_toggle_button_response(r)
+        .align(egui::RectAlign::BOTTOM)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .gap(6.0)
+        .frame(frame)
+        .show(|ui| {
+            let painter = ui.painter().clone();
+            let (blur_slot, tint_slot) = (
+                painter.add(egui::Shape::Noop),
+                painter.add(egui::Shape::Noop),
+            );
+            ui.set_width(width);
+            add(ui);
+            let area = ui.min_rect().expand2(vec2(
+                f32::from(margin.left + margin.right) / 2.0,
+                f32::from(margin.top + margin.bottom) / 2.0,
+            ));
+            let works = blur.works();
+            if works {
+                painter.set(blur_slot, blur.shape(area, 1.0));
             }
+            painter.set(
+                tint_slot,
+                egui::Shape::rect_filled(
+                    area,
+                    radius,
+                    with_alpha(bg(), if works { inspector_alpha() } else { 250 }),
+                ),
+            );
+        });
+}
+
+/// A darker well for a group of controls inside a popup.
+pub fn well<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(surface_2())
+        .stroke(Stroke::new(1.0, mix(border(), text_muted(), 0.25)))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(8, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// Pills in centred rows that wrap to the width available. Returns the one newly chosen.
+pub fn pill_rows<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    items: &[(T, String)],
+    selected: T,
+) -> Option<T> {
+    let gap = 4.0;
+    let width = ui.available_width();
+    let font = FontId::proportional(13.0);
+    let mut rows: Vec<(Vec<usize>, f32)> = vec![(Vec::new(), 0.0)];
+    for (i, (_, label)) in items.iter().enumerate() {
+        let w = ui
+            .painter()
+            .layout_no_wrap(label.clone(), font.clone(), text())
+            .size()
+            .x
+            + 22.0;
+        let (row, rw) = rows.last_mut().unwrap();
+        let next = if row.is_empty() { w } else { *rw + gap + w };
+        if next > width && !row.is_empty() {
+            rows.push((vec![i], w));
+        } else {
+            row.push(i);
+            *rw = next;
         }
-        let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if cancel || (te.lost_focus() && !te.gained_focus()) {
-            if !cancel && let Ok(v) = text.trim().parse::<f32>() {
-                let v = v.clamp(*range.start(), *range.end());
-                if (v - value).abs() > f32::EPSILON {
-                    out = Some(v);
+    }
+    let mut picked = None;
+    for (row, rw) in rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, 6.0);
+            ui.add_space(((width - rw) / 2.0).max(0.0));
+            for i in row {
+                let (value, label) = &items[i];
+                if pill(ui, *value == selected, label.as_str()).clicked() && *value != selected {
+                    picked = Some(*value);
                 }
             }
-            st.editing = None;
+        });
+    }
+    picked
+}
+
+/// A number with a minus and a plus beside it. Drag or type in the number. Returns whether it
+/// changed.
+pub fn number_stepper(
+    ui: &mut Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    step: f64,
+    decimals: usize,
+    suffix: &str,
+) -> bool {
+    let mut changed = false;
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if icon_button(ui, Icon::Minus, "Less").clicked() {
+            *value = (*value - step).max(*range.start());
+            changed = true;
         }
-    } else {
-        ui.painter().text(
-            egui::pos2(rect.right() - 10.0 - suffix_w, rect.center().y),
-            Align2::RIGHT_CENTER,
-            fmt(value),
-            font,
-            text(),
+        let r = ui.add(
+            egui::DragValue::new(value)
+                .range(range.clone())
+                .speed(step * 0.5)
+                .max_decimals(decimals)
+                .suffix(suffix),
         );
-        if r.hovered() || r.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        changed |= r.changed();
+        if icon_button(ui, Icon::Plus, "More").clicked() {
+            *value = (*value + step).min(*range.end());
+            changed = true;
         }
-        if r.drag_started() {
-            st.drag = value;
-        }
-        if r.dragged() {
-            // Right is faster; Shift for fine steps.
-            let fine = ui.input(|i| i.modifiers.shift);
-            let per_point = if fine { 0.1 } else { 0.5 };
-            st.drag = (st.drag + r.drag_delta().x * per_point).clamp(*range.start(), *range.end());
-            let v = if fine {
-                (st.drag * 10.0).round() / 10.0
-            } else {
-                st.drag.round()
-            };
-            if (v - value).abs() > f32::EPSILON {
-                out = Some(v);
-            }
-        }
-        if r.clicked() {
-            st.editing = Some(fmt(value));
-            st.focus = true;
-        }
-    }
-    ui.data_mut(|d| d.insert_temp(id, st));
-    if !editing {
-        r.on_hover_text(tip);
-    }
-    out
+    });
+    changed
 }

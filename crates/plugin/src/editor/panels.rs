@@ -1,4 +1,4 @@
-//! App bar, section bar, inspector, palette, outputs, and status line.
+//! App bar (with the section menu), inspector, palette, outputs, and status line.
 
 use super::icons::{self, Icon};
 use super::theme::*;
@@ -488,7 +488,7 @@ impl NumeralsEditor {
         let full = ui.max_rect().expand2(vec2(0.0, 8.0)).y_range();
         // In the app, the bar is the title bar: drag it to move the window, double-click to
         // maximize. Widgets added after this take the clicks over it.
-        if self.standalone {
+        if self.standalone && !chrome::MOBILE {
             let area = ui.max_rect().expand2(vec2(12.0, 8.0));
             let r = ui.interact(
                 area,
@@ -511,16 +511,20 @@ impl NumeralsEditor {
             if self.standalone {
                 ui.add_space(chrome::LEFT_INSET);
             }
-            let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
-            icons::logo(ui.painter(), rect);
-            ui.add_space(4.0);
-            // A host shows the plugin's name in its own frame.
-            if self.standalone {
-                ui.label(RichText::new("Numerals").strong().size(15.0).color(text()));
+            // The phone's bar keeps its room for the controls: no mark, no name.
+            if !chrome::MOBILE {
+                let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::hover());
+                icons::logo(ui.painter(), rect);
+                ui.add_space(4.0);
+                // A host shows the plugin's name in its own frame.
+                if self.standalone {
+                    ui.label(RichText::new("Numerals").strong().size(15.0).color(text()));
+                }
             }
             if let Some(p) = self.file_path.as_ref().and_then(|p| p.file_stem()) {
+                let dot = if chrome::MOBILE { "" } else { "· " };
                 ui.label(
-                    RichText::new(format!("· {}", p.to_string_lossy()))
+                    RichText::new(format!("{dot}{}", p.to_string_lossy()))
                         .color(text_muted())
                         .size(13.0),
                 );
@@ -545,16 +549,12 @@ impl NumeralsEditor {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     self.transport(ui, song);
                     ui.add_space(6.0);
-                    // Tempo, key and meter: one control in three parts, flush with the bar.
+                    // Key with tempo and meter, then the section: two dropdowns flush with
+                    // the bar and with each other, so they read as one control in two parts.
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    // Linked to a host, the host's tempo rules: nothing to show.
-                    if self.standalone || !song.linked {
-                        self.tempo_cell(ui, full, song);
-                    }
-                    self.key_and_meter(ui, full, song);
+                    self.key_cell(ui, full, song);
+                    self.section_picker(ui, full, song);
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.add_space(6.0);
-                    self.section_settings(ui, song);
                     ui.min_rect().width()
                 },
             );
@@ -628,174 +628,180 @@ impl NumeralsEditor {
             }
         }
         self.record_toggle(ui, song);
+        self.play_mode_toggle(ui, song);
     }
 
-    /// The tempo cell: the song tempo to drag or type, or the host's while linked.
-    fn tempo_cell(&mut self, ui: &mut egui::Ui, full: egui::Rangef, song: &Song) {
+    /// Loop or Once, as one button like Play and Record: it shows the section's current mode
+    /// (lit while looping), and a click switches to the other.
+    fn play_mode_toggle(&mut self, ui: &mut egui::Ui, song: &Song) {
+        let mode = song.active().play_mode;
+        let (icon, on, tip, next) = match mode {
+            PlayMode::Loop => (
+                Icon::Loop,
+                true,
+                "Loop: the section repeats. Click to play it once instead.",
+                PlayMode::Once,
+            ),
+            PlayMode::Once => (
+                Icon::Once,
+                false,
+                "Once: the section plays through and stops. Click to loop it instead.",
+                PlayMode::Loop,
+            ),
+        };
+        if widgets::icon_button_ex(ui, icon, tip, on, true).clicked() {
+            self.edit(|song| song.active_mut().play_mode = next);
+        }
+    }
+
+    /// The key, tempo and meter dropdown. The cell names the key over the tempo and meter; the
+    /// popup has the circle of fifths and the modes, then the tempo and the meter.
+    fn key_cell(&mut self, ui: &mut egui::Ui, full: egui::Rangef, song: &Song) {
+        let sec = song.active();
+        let key = sec.key;
         let linked = song.linked && !self.standalone;
-        if linked {
-            let host = self.shared.status.tempo();
-            let text = if self.shared.status.source() == ClockSource::Host && host > 0.0 {
-                format!("{host:.1} BPM")
+        let fmt = |v: f32| {
+            if (v - v.round()).abs() < 0.05 {
+                format!("{v:.0}")
             } else {
-                "Host tempo".into()
-            };
-            let r = widgets::bar_cell(ui, 110.0, full, egui::Sense::hover(), false);
-            ui.painter().text(
-                r.rect.center(),
-                egui::Align2::CENTER_CENTER,
-                text,
-                egui::FontId::monospace(13.0),
-                text_muted(),
-            );
-            r.on_hover_text("Following the host. Unlink to use the song tempo.");
-        } else if let Some(t) = widgets::tempo_field(
+                format!("{v:.1}")
+            }
+        };
+        let host = self.shared.status.tempo();
+        let host_known = self.shared.status.source() == ClockSource::Host && host > 0.0;
+        let tempo = if !linked {
+            format!("{} BPM", fmt(song.unlinked_tempo_bpm))
+        } else if host_known {
+            format!("{host:.1} BPM")
+        } else {
+            "Host tempo".into()
+        };
+        let r = widgets::two_line_cell(
             ui,
+            156.0,
             full,
-            song.unlinked_tempo_bpm,
-            MIN_TEMPO..=MAX_TEMPO,
-            "Song tempo. Drag left or right (Shift for fine steps), or click to type.",
-        ) {
+            &format!("{}  {}", key.tonic_name(), key.mode.name()),
+            &format!("{tempo} · {}/4", sec.beats_per_bar),
+        );
+        let r = r.on_hover_text("Key, tempo and meter of this section");
+
+        let blur = self.popup_blur.clone();
+        let host_meter = self
+            .shared
+            .status
+            .time_sig()
+            .filter(|&(n, d)| {
+                !self.standalone
+                    && d == 4
+                    && n as u8 != sec.beats_per_bar
+                    && METERS.contains(&(n as u8))
+            })
+            .map(|(n, _)| n as u8);
+        let (mut new_key, mut new_tempo, mut new_meter) = (None, None, None);
+        widgets::frosted_popup(&r, &blur, super::keypicker::SIZE + 8.0, |ui| {
+            // Tempo on the left half, meter on the right: each a caption over a minus / value /
+            // plus control, so a click steps through the values.
+            ui.columns(2, |cols| {
+                // Both controls have a fixed width, so they can be centred in their half.
+                const BTN: f32 = 28.0;
+                const GAP: f32 = 6.0;
+                const VALUE: f32 = 52.0;
+                const WIDTH: f32 = 2.0 * BTN + 2.0 * GAP + VALUE;
+                let lead = |ui: &egui::Ui| ((ui.available_width() - WIDTH) / 2.0).max(0.0);
+                cols[0].vertical_centered(|ui| {
+                    caption(ui, "Tempo");
+                    ui.add_space(2.0);
+                    if linked {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(&tempo).color(text_muted()));
+                        return;
+                    }
+                    let t0 = song.unlinked_tempo_bpm;
+                    let mut t = f64::from(t0);
+                    let (lo, hi) = (f64::from(MIN_TEMPO), f64::from(MAX_TEMPO));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        ui.add_space(lead(ui));
+                        if widgets::icon_button(ui, Icon::Minus, "Slower").clicked() {
+                            t = (t - 1.0).max(lo);
+                        }
+                        ui.add_sized(
+                            [VALUE, 24.0],
+                            egui::DragValue::new(&mut t).range(lo..=hi).max_decimals(1),
+                        )
+                        .on_hover_text("Beats per minute. Drag or click to type.");
+                        if widgets::icon_button(ui, Icon::Plus, "Faster").clicked() {
+                            t = (t + 1.0).min(hi);
+                        }
+                    });
+                    if (t as f32 - t0).abs() > f32::EPSILON {
+                        new_tempo = Some(t as f32);
+                    }
+                });
+                cols[1].vertical_centered(|ui| {
+                    caption(ui, "Meter");
+                    ui.add_space(2.0);
+                    let at = METERS
+                        .iter()
+                        .position(|&m| m == sec.beats_per_bar)
+                        .unwrap_or(2);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        ui.add_space(lead(ui));
+                        let down = widgets::icon_button_ex(
+                            ui,
+                            Icon::Minus,
+                            "Fewer beats per bar",
+                            false,
+                            at > 0,
+                        );
+                        if down.clicked() {
+                            new_meter = Some(METERS[at - 1]);
+                        }
+                        ui.add_sized(
+                            [VALUE, 24.0],
+                            egui::Label::new(
+                                RichText::new(format!("{}/4", sec.beats_per_bar))
+                                    .size(15.0)
+                                    .color(text()),
+                            ),
+                        );
+                        let up = widgets::icon_button_ex(
+                            ui,
+                            Icon::Plus,
+                            "More beats per bar",
+                            false,
+                            at + 1 < METERS.len(),
+                        );
+                        if up.clicked() {
+                            new_meter = Some(METERS[at + 1]);
+                        }
+                    });
+                    if let Some(m) = host_meter
+                        && ui
+                            .small_button(format!("Match host ({m}/4)"))
+                            .on_hover_text("Use the host's meter")
+                            .clicked()
+                    {
+                        new_meter = Some(m);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            new_key = super::keypicker::key_body(ui, key);
+        });
+        if let Some(k) = new_key.filter(|&k| k != key) {
+            self.edit(|song| song.active_mut().key = k);
+        }
+        if let Some(t) = new_tempo {
             self.edit(|song| song.unlinked_tempo_bpm = t);
         }
-    }
-
-    /// The active section's key and meter, as bar cells beside the tempo.
-    fn key_and_meter(&mut self, ui: &mut egui::Ui, full: egui::Rangef, song: &Song) {
-        let sec = song.active();
-        if let Some(key) = super::keypicker::key_picker(ui, full, sec.key, &self.popup_blur.clone())
-            && key != sec.key
-        {
-            self.edit(|song| song.active_mut().key = key);
-        }
-        let mut meter = sec.beats_per_bar;
-        let r = widgets::bar_cell(ui, 64.0, full, egui::Sense::click(), false)
-            .on_hover_text("Meter of this section");
-        ui.painter().text(
-            r.rect.left_center() + vec2(12.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            format!("{meter}/4"),
-            egui::FontId::proportional(14.0),
-            text(),
-        );
-        icons::paint(
-            ui.painter(),
-            egui::Rect::from_center_size(r.rect.right_center() - vec2(14.0, 0.0), vec2(12.0, 12.0)),
-            Icon::Chevron,
-            text_muted(),
-        );
-        egui::Popup::menu(&r)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_min_width(64.0);
-                for m in METERS {
-                    if ui.selectable_label(meter == m, format!("{m}/4")).clicked() {
-                        meter = m;
-                        ui.close();
-                    }
-                }
-            });
-        if meter != sec.beats_per_bar {
-            self.edit(|song| {
-                let s = song.active_mut();
-                s.beats_per_bar = meter;
-                s.sanitize();
-            });
-        }
-    }
-
-    /// Sections as tabs, then the active section's key, meter, length, start and play mode.
-    pub(super) fn section_bar(&mut self, ui: &mut egui::Ui, song: &Song) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            self.section_tabs(ui, song);
-            if icon_button(ui, Icon::Plus, "Add a section").clicked() {
-                self.edit(|song| song.add_section());
-                self.cursor = 0;
-                self.selection = None;
-            }
-            if song.sections.len() > 1
-                && icon_button(ui, Icon::Minus, "Remove this section").clicked()
-            {
-                self.edit(|song| song.remove_active_section());
-                self.cursor = 0;
-                self.selection = None;
-            }
-
-            // Length and start sit at the right-hand end of the bar.
-            let sec = song.active();
-            let mut bars = sec.bars;
-            let mut start = sec.host_start;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                // Added right to left: the last thing on the bar first.
-                if !self.standalone {
-                    ui.add(
-                        egui::DragValue::new(&mut start.beat)
-                            .range(1..=12)
-                            .prefix("beat "),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut start.bar)
-                            .range(1..=9999)
-                            .prefix("bar "),
-                    )
-                    .on_hover_text("Where this section starts on the host timeline");
-                    caption(ui, "Starts at");
-                    vsep(ui);
-                }
-                ui.add(
-                    egui::DragValue::new(&mut bars)
-                        .range(1..=numerals_model::song::MAX_BARS)
-                        .suffix(" bars"),
-                );
-                caption(ui, "Length");
-            });
-            if bars != sec.bars {
-                self.edit(|song| {
-                    let s = song.active_mut();
-                    s.bars = bars;
-                    s.sanitize();
-                });
-            }
-            if start != sec.host_start {
-                self.edit(|song| song.active_mut().host_start = start);
-            }
-        });
-    }
-
-    /// "Match host" (when the host's meter differs) and the play mode, after the meter.
-    fn section_settings(&mut self, ui: &mut egui::Ui, song: &Song) {
-        let sec = song.active();
-        if let Some((n, d)) = self.shared.status.time_sig()
-            && !self.standalone
-            && d == 4
-            && n as u8 != sec.beats_per_bar
-            && METERS.contains(&(n as u8))
-            && ui.small_button("Match host").clicked()
-        {
-            let m = n as u8;
+        if let Some(m) = new_meter.filter(|&m| m != sec.beats_per_bar) {
             self.edit(|song| {
                 let s = song.active_mut();
                 s.beats_per_bar = m;
                 s.sanitize();
             });
-        }
-        let mut mode = sec.play_mode;
-        widgets::icon_segmented(
-            ui,
-            &mut mode,
-            &[
-                (PlayMode::Loop, Icon::Loop, "Loop: the section repeats"),
-                (
-                    PlayMode::Once,
-                    Icon::Once,
-                    "Once: the section plays through and stops",
-                ),
-            ],
-        );
-        if mode != sec.play_mode {
-            self.edit(|song| song.active_mut().play_mode = mode);
         }
     }
 

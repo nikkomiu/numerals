@@ -1,47 +1,232 @@
-//! The section tabs in the section bar.
-//!
-//! Up to [`MAX_PILLS`] sections show as pills: click one to open it, double-click to rename,
-//! drag it sideways to reorder.
-//!
-//! With more, they fold into a dropdown that opens with the open section over the button:
-//! - press, drag onto a section and let go to open it in one gesture;
-//! - or click to leave the menu open, then click a section;
-//! - with the menu open, drag a section up or down and let go inside the menu to reorder;
-//! - double-click a section to rename it.
+//! The section dropdown in the app bar: a cell that names the open section, and a popup with
+//! every section as a row, then the open section's length and what can be done with it.
 
 use super::NumeralsEditor;
+use super::icons::{self, Icon};
 use super::theme::*;
-use super::widgets::pill_sense;
-use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use super::widgets::{self, caption};
+use egui::{Align2, Color32, CornerRadius, FontId, Sense, Stroke, StrokeKind, vec2};
 use numerals_model::{SectionId, Song};
 
-/// The most sections shown as pills before they fold into a dropdown.
-pub(super) const MAX_PILLS: usize = 4;
-const ITEM_H: f32 = 28.0;
-const MENU_PAD: f32 = 4.0;
-/// Pointer travel (points) that turns a press into a drag.
-const DRAG_SLOP: f32 = 4.0;
-
-/// The open dropdown.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct SectionMenu {
-    /// The button's rect when it opened.
-    button: Rect,
-    /// Still held from the press that opened it: when and where that press began.
-    held: Option<(f64, Pos2)>,
-    /// A section being dragged to a new place: its index and where the press began.
-    dragging: Option<(usize, Pos2)>,
-    /// A press on an item that has not moved far enough to be a drag yet.
-    pressed: Option<(usize, Pos2)>,
-}
+const ROW_H: f32 = 40.0;
 
 impl NumeralsEditor {
-    pub(super) fn section_tabs(&mut self, ui: &mut egui::Ui, song: &Song) {
-        if song.sections.len() <= MAX_PILLS {
-            self.section_menu = None;
-            self.section_pills(ui, song);
-        } else {
-            self.section_dropdown(ui, song);
+    pub(super) fn section_picker(&mut self, ui: &mut egui::Ui, full: egui::Rangef, song: &Song) {
+        let sec = song.active();
+        let index = song.active_index();
+        let count = song.sections.len();
+        let r = widgets::two_line_cell(
+            ui,
+            150.0,
+            full,
+            &sec.name,
+            &format!("{} of {count} · {} bars", index + 1, sec.bars),
+        );
+        let r = r.on_hover_text("Sections. Shift+Page Up/Down to switch.");
+
+        let blur = self.popup_blur.clone();
+        let mut act = None;
+        let (mut add, mut remove) = (false, false);
+        let mut bars = f64::from(sec.bars);
+        let mut start = sec.host_start;
+        widgets::frosted_popup(&r, &blur, 340.0, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            widgets::well(ui, |ui| {
+                ui.horizontal(|ui| {
+                    caption(ui, "Length");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        widgets::number_stepper(
+                            ui,
+                            &mut bars,
+                            1.0..=f64::from(numerals_model::song::MAX_BARS),
+                            1.0,
+                            0,
+                            " bars",
+                        );
+                    });
+                });
+                if !self.standalone {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        caption(ui, "Starts at");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut start.beat)
+                                    .range(1..=12)
+                                    .prefix("beat "),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut start.bar)
+                                    .range(1..=9999)
+                                    .prefix("bar "),
+                            )
+                            .on_hover_text("Where this section starts on the host timeline");
+                        });
+                    });
+                }
+            });
+            ui.add_space(6.0);
+            caption(ui, "Sections");
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for (i, s) in song.sections.iter().enumerate() {
+                        let editing = matches!(&self.renaming, Some((rid, _)) if *rid == s.id);
+                        let row = Row {
+                            number: i + 1,
+                            name: &s.name,
+                            bars: s.bars,
+                            active: s.id == song.active_section,
+                            can_up: i > 0,
+                            can_down: i + 1 < count,
+                        };
+                        let edit = match &mut self.renaming {
+                            Some((_, name)) if editing => {
+                                Some((name, std::mem::take(&mut self.rename_focus)))
+                            }
+                            _ => None,
+                        };
+                        if let Some(a) = section_row(ui, &row, edit) {
+                            act = Some((i, s.id, s.name.clone(), a));
+                            if matches!(a, RowAction::Open) {
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+            ui.add_space(6.0);
+            let gap = 8.0;
+            let half = ((ui.available_width() - gap) / 2.0).floor();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                remove = big_button(
+                    ui,
+                    half,
+                    Some(Icon::Trash),
+                    "Remove",
+                    danger(),
+                    danger_bright(),
+                    count > 1,
+                    if count > 1 {
+                        "Remove this section (you will be asked to confirm)"
+                    } else {
+                        "A song needs at least one section"
+                    },
+                );
+                add = big_button(
+                    ui,
+                    half,
+                    Some(Icon::Plus),
+                    "Add",
+                    primary(),
+                    primary_hover(),
+                    true,
+                    "Add a new section after the last one",
+                );
+            });
+            if add || remove {
+                ui.close();
+            }
+        });
+
+        if let Some((i, id, name, a)) = act {
+            match a {
+                RowAction::Open => self.open_section(id),
+                RowAction::Rename => self.start_rename(id, &name),
+                RowAction::Commit | RowAction::Cancel => {
+                    if let Some((id, new)) = self.renaming.take()
+                        && a == RowAction::Commit
+                        && !new.trim().is_empty()
+                    {
+                        let new = new.trim().to_string();
+                        self.edit(|song| {
+                            if let Some(sec) = song.sections.iter_mut().find(|x| x.id == id) {
+                                sec.name = new;
+                            }
+                        });
+                    }
+                }
+                RowAction::Up => self.edit(|song| song.move_section(i, i - 1)),
+                RowAction::Down => self.edit(|song| song.move_section(i, i + 2)),
+            }
+        }
+        if add {
+            self.edit(|song| song.add_section());
+            self.cursor = 0;
+            self.selection = None;
+        }
+        if remove {
+            self.confirm_remove = true;
+        }
+        if self.confirm_remove {
+            self.confirm_remove_ui(ui.ctx(), &sec.name);
+        }
+        let bars = bars as u32;
+        if bars != sec.bars {
+            self.edit(|song| {
+                let s = song.active_mut();
+                s.bars = bars;
+                s.sanitize();
+            });
+        }
+        if start != sec.host_start {
+            self.edit(|song| song.active_mut().host_start = start);
+        }
+    }
+
+    /// Ask before removing the open section.
+    fn confirm_remove_ui(&mut self, ctx: &egui::Context, name: &str) {
+        let (mut yes, mut no) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("confirm_remove_section")).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.label(
+                egui::RichText::new("Remove this section?")
+                    .strong()
+                    .size(16.0),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "\"{name}\" and its chords and melody will be removed. You can undo this."
+                ))
+                .color(text_muted()),
+            );
+            ui.add_space(14.0);
+            let gap = 8.0;
+            let half = ((ui.available_width() - gap) / 2.0).floor();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                no = big_button(
+                    ui,
+                    half,
+                    None,
+                    "Cancel",
+                    surface_3(),
+                    mix(surface_3(), text_muted(), 0.25),
+                    true,
+                    "Keep the section",
+                );
+                yes = big_button(
+                    ui,
+                    half,
+                    Some(Icon::Trash),
+                    "Remove",
+                    danger(),
+                    danger_bright(),
+                    true,
+                    "Remove the section",
+                );
+            });
+        });
+        if yes {
+            self.edit(|song| song.remove_active_section());
+            self.cursor = 0;
+            self.selection = None;
+        }
+        if yes || no || modal.should_close() {
+            self.confirm_remove = false;
         }
     }
 
@@ -57,384 +242,204 @@ impl NumeralsEditor {
         self.renaming = Some((id, name.to_string()));
         self.rename_focus = true;
     }
+}
 
-    /// The name field while a section is being renamed. Returns true if it was drawn.
-    fn rename_field(&mut self, ui: &mut egui::Ui, id: SectionId) -> bool {
-        let Some((rid, name)) = &mut self.renaming else {
-            return false;
-        };
-        if *rid != id {
-            return false;
-        }
-        let edit_id = ui.scope_id().with(("section_name", id));
-        let r = ui.add(
-            egui::TextEdit::singleline(name)
-                .id(edit_id)
-                .desired_width(90.0),
+#[derive(Clone, Copy, PartialEq)]
+enum RowAction {
+    Open,
+    Rename,
+    Commit,
+    Cancel,
+    Up,
+    Down,
+}
+
+struct Row<'a> {
+    number: usize,
+    name: &'a str,
+    bars: u32,
+    active: bool,
+    can_up: bool,
+    can_down: bool,
+}
+
+/// One section in the popup: its number in a round badge, its name and length, and buttons to
+/// rename it and move it up or down. The open one is tinted and outlined. Click the row to open
+/// the section.
+fn section_row(
+    ui: &mut egui::Ui,
+    row: &Row,
+    edit: Option<(&mut String, bool)>,
+) -> Option<RowAction> {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    let p = ui.painter();
+    let fill = if row.active {
+        with_alpha(primary(), 70)
+    } else if r.is_pointer_button_down_on() {
+        surface_3()
+    } else if r.hovered() {
+        with_alpha(surface_3(), 160)
+    } else {
+        Color32::TRANSPARENT
+    };
+    p.rect_filled(rect, CornerRadius::same(8), fill);
+    if row.active {
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(1.0, purple(5)),
+            StrokeKind::Inside,
         );
-        // Focus the field once, when renaming starts; after that, Enter, Tab or a click
-        // anywhere else saves the name and Escape puts the old one back.
-        if std::mem::take(&mut self.rename_focus) {
-            r.request_focus();
-            // Select the whole name, so typing replaces it.
-            if let Some(mut st) = egui::text_edit::TextEditState::load(ui.ctx(), edit_id) {
+    }
+    let badge = rect.left_center() + vec2(22.0, 0.0);
+    p.circle_filled(
+        badge,
+        12.0,
+        if row.active { primary() } else { surface_3() },
+    );
+    p.text(
+        badge,
+        Align2::CENTER_CENTER,
+        row.number.to_string(),
+        FontId::proportional(12.0),
+        if row.active {
+            Color32::WHITE
+        } else {
+            text_muted()
+        },
+    );
+    // The three buttons at the right; the length sits to their left, the name takes the rest.
+    let buttons_w = 3.0 * 28.0 + 2.0 * 2.0;
+    let buttons_left = rect.right() - 8.0 - buttons_w;
+    let clip = egui::Rect::from_min_max(rect.min, egui::pos2(buttons_left - 56.0, rect.max.y));
+    if edit.is_none() {
+        p.with_clip_rect(clip).text(
+            rect.left_center() + vec2(44.0, 0.0),
+            Align2::LEFT_CENTER,
+            row.name,
+            FontId::proportional(14.0),
+            text(),
+        );
+        p.text(
+            egui::pos2(buttons_left - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            format!("{} bars", row.bars),
+            FontId::proportional(11.5),
+            text_muted(),
+        );
+    }
+    if let Some((name, focus)) = edit {
+        // Renaming: the name is a text field in the row. Enter or a click elsewhere keeps the
+        // new name, Escape puts the old one back.
+        let field = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 40.0, rect.center().y - 14.0),
+            egui::pos2(rect.right() - 8.0, rect.center().y + 14.0),
+        );
+        let id = ui.scope_id().with(("section_rename", row.number));
+        let te = ui.put(
+            field,
+            egui::TextEdit::singleline(name)
+                .id(id)
+                .align(egui::Align2::LEFT_CENTER)
+                .desired_width(field.width()),
+        );
+        if focus {
+            te.request_focus();
+            if let Some(mut st) = egui::text_edit::TextEditState::load(ui.ctx(), id) {
                 st.cursor
                     .set_char_range(Some(egui::text::CCursorRange::select_all_str(name)));
-                st.store(ui.ctx(), edit_id);
+                st.store(ui.ctx(), id);
             }
         }
-        let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        let clicked_off = !r.has_focus()
-            && !r.gained_focus()
-            && ui.input(|i| i.pointer.any_pressed())
-            && !r.hovered();
-        if r.lost_focus() || clicked_off || cancel {
-            let (id, name) = self.renaming.take().unwrap();
-            let name = name.trim().to_string();
-            if !cancel && !name.is_empty() {
-                self.edit(|song| {
-                    if let Some(sec) = song.sections.iter_mut().find(|x| x.id == id) {
-                        sec.name = name;
-                    }
-                });
-            }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return Some(RowAction::Cancel);
         }
-        true
+        let clicked_off = !te.has_focus() && !focus && ui.input(|i| i.pointer.any_pressed());
+        if te.lost_focus() || clicked_off {
+            return Some(RowAction::Commit);
+        }
+        return None;
     }
-
-    /// Sections as pills; drag one sideways to move it.
-    fn section_pills(&mut self, ui: &mut egui::Ui, song: &Song) {
-        let active = song.active_section;
-        let mut rects = Vec::with_capacity(song.sections.len());
-        let mut dragged_rect = None;
-        for (i, s) in song.sections.iter().enumerate() {
-            if self.rename_field(ui, s.id) {
-                rects.push(ui.min_rect());
-                continue;
-            }
-            let dragging = self.section_drag == Some(i);
-            let r = pill_sense(ui, s.id == active, &s.name, Sense::click_and_drag());
-            rects.push(r.rect);
-            if dragging {
-                dragged_rect = Some(r.rect);
-            }
-            if r.clicked() {
-                self.open_section(s.id);
-            }
-            if r.double_clicked() {
-                self.start_rename(s.id, &s.name);
-            }
-            if r.drag_started() {
-                self.section_drag = Some(i);
-            }
-            if r.dragged() || dragging {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            }
-            if !dragging {
-                r.on_hover_text(
-                    "Click to open, double-click to rename, drag to reorder. \
-                     Shift+Page Up/Down to switch.",
-                );
-            }
-        }
-        let Some(from) = self.section_drag else {
-            return;
-        };
-        let pointer = ui.input(|i| i.pointer.latest_pos());
-        // Where it would land: before the first pill whose centre is right of the pointer.
-        let to = pointer.map_or(from, |p| {
-            rects
-                .iter()
-                .position(|r| p.x < r.center().x)
-                .unwrap_or(rects.len())
-        });
-        if let Some(r) = dragged_rect {
-            ui.painter().rect_filled(r, 13, with_alpha(bg(), 140));
-        }
-        if to != from && to != from + 1 {
-            let x = if to < rects.len() {
-                rects[to].left() - 3.0
-            } else {
-                rects[rects.len() - 1].right() + 3.0
-            };
-            let y = rects
-                .first()
-                .map_or(ui.min_rect().y_range(), |r| r.y_range());
-            ui.painter()
-                .vline(x, y.expand(2.0), Stroke::new(2.0, cursor()));
-        }
-        if ui.input(|i| i.pointer.any_released() || !i.pointer.any_down()) {
-            self.section_drag = None;
-            if to != from && to != from + 1 {
-                self.edit(|song| song.move_section(from, to));
-            }
-        }
+    let mut act = r.clicked().then_some(RowAction::Open);
+    let mut tools = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_size(
+                egui::pos2(buttons_left, rect.center().y - 14.0),
+                vec2(buttons_w, 28.0),
+            ))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    tools.spacing_mut().item_spacing.x = 2.0;
+    if widgets::icon_button(&mut tools, Icon::Edit, "Rename this section").clicked() {
+        act = Some(RowAction::Rename);
     }
+    let up = if row.can_up {
+        "Move this section earlier"
+    } else {
+        "This is already the first section"
+    };
+    if widgets::icon_button_ex(&mut tools, Icon::Up, up, false, row.can_up).clicked() {
+        act = Some(RowAction::Up);
+    }
+    let down = if row.can_down {
+        "Move this section later"
+    } else {
+        "This is already the last section"
+    };
+    if widgets::icon_button_ex(&mut tools, Icon::Down, down, false, row.can_down).clicked() {
+        act = Some(RowAction::Down);
+    }
+    act
+}
 
-    /// The open section as a dropdown button, with the menu described in the module docs.
-    fn section_dropdown(&mut self, ui: &mut egui::Ui, song: &Song) {
-        let active = song.active_section;
-        let a = song.active_index();
-        let sec = song.active();
-        if self.rename_field(ui, sec.id) {
-            return;
-        }
-        let font = FontId::proportional(13.0);
-        let widest = song
-            .sections
-            .iter()
-            .map(|s| {
-                ui.painter()
-                    .layout_no_wrap(s.name.clone(), font.clone(), text())
-                    .size()
-                    .x
-            })
-            .fold(60.0_f32, f32::max);
-        let w = widest + 52.0;
-        let (rect, r) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click_and_drag());
-        let open = self.section_menu.is_some();
-        let p = ui.painter();
-        p.rect(
-            rect,
-            13,
-            if open || r.hovered() {
-                surface_3()
-            } else {
-                primary()
-            },
-            Stroke::new(1.0, if open { purple(5) } else { primary() }),
-            egui::StrokeKind::Inside,
-        );
-        p.text(
-            rect.left_center() + vec2(12.0, 0.0),
-            Align2::LEFT_CENTER,
-            &sec.name,
-            font.clone(),
-            egui::Color32::WHITE,
-        );
-        p.text(
-            rect.right_center() - vec2(30.0, 0.0),
-            Align2::RIGHT_CENTER,
-            format!("{}/{}", a + 1, song.sections.len()),
-            FontId::proportional(10.5),
-            with_alpha(egui::Color32::WHITE, 150),
-        );
-        super::icons::paint(
+/// A large rounded button with an optional icon before its label.
+#[allow(clippy::too_many_arguments)]
+fn big_button(
+    ui: &mut egui::Ui,
+    w: f32,
+    icon: Option<Icon>,
+    label: &str,
+    fill: Color32,
+    hover: Color32,
+    enabled: bool,
+    tip: &str,
+) -> bool {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(w, 40.0), sense);
+    let bg = match (enabled, r.is_pointer_button_down_on(), r.hovered()) {
+        (false, ..) => with_alpha(surface_3(), 160),
+        (_, true, _) => mix(fill, bg(), 0.3),
+        (_, _, true) => hover,
+        _ => fill,
+    };
+    let fg = if enabled {
+        Color32::WHITE
+    } else {
+        text_faint()
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(8), bg);
+    let font = FontId::proportional(14.5);
+    let galley = p.layout_no_wrap(label.to_string(), font.clone(), fg);
+    let icon_w = if icon.is_some() { 18.0 + 8.0 } else { 0.0 };
+    let total = icon_w + galley.size().x;
+    let x0 = rect.center().x - total / 2.0;
+    if let Some(icon) = icon {
+        icons::paint(
             p,
-            Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), Vec2::splat(11.0)),
-            super::icons::Icon::Chevron,
-            egui::Color32::WHITE,
+            egui::Rect::from_center_size(egui::pos2(x0 + 9.0, rect.center().y), vec2(18.0, 18.0)),
+            icon,
+            fg,
         );
-        if !open {
-            let r = r.on_hover_text(
-                "Sections: press and drag onto one to open it, or click for the list. \
-                 Drag in the list to reorder, double-click to rename.",
-            );
-            if r.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-                let (now, at) = ui.input(|i| (i.time, i.pointer.interact_pos()));
-                self.section_menu = Some(SectionMenu {
-                    button: rect,
-                    held: Some((now, at.unwrap_or(rect.center()))),
-                    dragging: None,
-                    pressed: None,
-                });
-            }
-        }
-        let Some(mut menu) = self.section_menu else {
-            return;
-        };
-        menu.button = rect;
-
-        // The menu, placed so the open section's row sits over the button.
-        let n = song.sections.len();
-        let menu_w = w.max(160.0);
-        let menu_h = n as f32 * ITEM_H + 2.0 * MENU_PAD;
-        let screen = ui.ctx().content_rect();
-        let mut top = rect.center().y - MENU_PAD - (a as f32 + 0.5) * ITEM_H;
-        // Kept below the app bar (and the window buttons in it) when there is room.
-        let min_top = if menu_h + self.bar_height + 8.0 < screen.height() {
-            screen.top() + self.bar_height + 4.0
-        } else {
-            screen.top() + 4.0
-        };
-        top = top.clamp(min_top, (screen.bottom() - menu_h - 4.0).max(min_top));
-        let menu_rect = Rect::from_min_size(pos2(rect.left(), top), vec2(menu_w, menu_h));
-        let item_rect = |i: usize| {
-            Rect::from_min_size(
-                pos2(
-                    menu_rect.left() + MENU_PAD,
-                    top + MENU_PAD + i as f32 * ITEM_H,
-                ),
-                vec2(menu_w - 2.0 * MENU_PAD, ITEM_H),
-            )
-        };
-        let (pointer, pressed, released, down, double, time) = ui.input(|i| {
-            (
-                i.pointer.latest_pos(),
-                i.pointer.primary_pressed(),
-                i.pointer.primary_released(),
-                i.pointer.primary_down(),
-                i.pointer
-                    .button_double_clicked(egui::PointerButton::Primary),
-                i.time,
-            )
-        });
-        let hovered_item = pointer
-            .filter(|p| menu_rect.contains(*p))
-            .and_then(|p| (0..n).find(|&i| item_rect(i).contains(p)));
-        let drop_at = |p: Pos2| -> usize {
-            (((p.y - top - MENU_PAD) / ITEM_H + 0.5).floor().max(0.0) as usize).min(n)
-        };
-
-        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        let mut choose = None;
-        let mut rename = None;
-        let mut reorder = None;
-        if let Some((t0, origin)) = menu.held {
-            // The press that opened the menu: let go on a section to open it. A quick click
-            // (no travel, let go at once) leaves the menu open instead.
-            if released {
-                let quick =
-                    time - t0 < 0.35 && pointer.is_none_or(|p| origin.distance(p) < DRAG_SLOP);
-                if quick {
-                    menu.held = None;
-                } else if let Some(i) = hovered_item {
-                    choose = Some(i);
-                } else {
-                    close = true;
-                }
-            } else if !down {
-                menu.held = None;
-            }
-        } else {
-            if pressed {
-                match (pointer, hovered_item) {
-                    (Some(p), Some(i)) => menu.pressed = Some((i, p)),
-                    _ => close = true,
-                }
-            }
-            if let (Some((i, at)), Some(p)) = (menu.pressed, pointer)
-                && menu.dragging.is_none()
-                && down
-                && at.distance(p) > DRAG_SLOP
-            {
-                menu.dragging = Some((i, at));
-                menu.pressed = None;
-            }
-            if double && let Some(i) = hovered_item {
-                rename = Some(i);
-            } else if released {
-                if let Some((from, _)) = menu.dragging.take() {
-                    // Reorder only when let go inside the open menu.
-                    if let Some(p) = pointer.filter(|p| menu_rect.contains(*p)) {
-                        let to = drop_at(p);
-                        if to != from && to != from + 1 {
-                            reorder = Some((from, to));
-                        }
-                    }
-                } else if let Some((i, _)) = menu.pressed.take()
-                    && hovered_item == Some(i)
-                {
-                    choose = Some(i);
-                }
-            }
-        }
-
-        // The menu, in its own area above everything else, so nothing under it reacts.
-        let dragging = menu.dragging.map(|(i, _)| i);
-        egui::Area::new(ui.scope_id().with("section_menu"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(menu_rect.min)
-            .show(ui.ctx(), |ui| {
-                let _ = ui.allocate_exact_size(menu_rect.size(), Sense::click_and_drag());
-                let p = ui.painter();
-                let shadow = egui::epaint::Shadow {
-                    offset: [0, 4],
-                    blur: 14,
-                    spread: 0,
-                    color: egui::Color32::from_black_alpha(110),
-                };
-                p.add(shadow.as_shape(menu_rect, 8));
-                p.rect(
-                    menu_rect,
-                    8,
-                    surface_2(),
-                    Stroke::new(1.0, border()),
-                    egui::StrokeKind::Inside,
-                );
-                for (i, s) in song.sections.iter().enumerate() {
-                    let ir = item_rect(i);
-                    let is_active = s.id == active;
-                    let lit = hovered_item == Some(i) && dragging.is_none();
-                    if is_active {
-                        p.rect_filled(ir, 6, with_alpha(primary(), 150));
-                    } else if lit {
-                        p.rect_filled(ir, 6, surface_3());
-                    }
-                    let fg = if dragging == Some(i) {
-                        text_faint()
-                    } else if is_active {
-                        egui::Color32::WHITE
-                    } else {
-                        text()
-                    };
-                    p.text(
-                        ir.left_center() + vec2(10.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        &s.name,
-                        font.clone(),
-                        fg,
-                    );
-                    p.text(
-                        ir.right_center() - vec2(10.0, 0.0),
-                        Align2::RIGHT_CENTER,
-                        format!("{} bars", s.bars),
-                        FontId::proportional(11.0),
-                        if is_active {
-                            with_alpha(egui::Color32::WHITE, 170)
-                        } else {
-                            text_faint()
-                        },
-                    );
-                }
-                if let (Some(from), Some(p0)) = (dragging, pointer) {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                    if menu_rect.contains(p0) {
-                        let to = drop_at(p0);
-                        if to != from && to != from + 1 {
-                            let y = top + MENU_PAD + to as f32 * ITEM_H;
-                            p.hline(
-                                menu_rect.x_range().shrink(6.0),
-                                y,
-                                Stroke::new(2.0, cursor()),
-                            );
-                        }
-                    }
-                    // The dragged name rides with the pointer.
-                    p.text(
-                        p0 + vec2(12.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        &song.sections[from].name,
-                        font.clone(),
-                        text(),
-                    );
-                }
-            });
-
-        if let Some(i) = choose {
-            self.open_section(song.sections[i].id);
-            close = true;
-        }
-        if let Some(i) = rename {
-            let s = &song.sections[i];
-            self.open_section(s.id);
-            self.start_rename(s.id, &s.name.clone());
-            close = true;
-        }
-        if let Some((from, to)) = reorder {
-            self.edit(|song| song.move_section(from, to));
-        }
-        self.section_menu = if close { None } else { Some(menu) };
-        ui.ctx().request_repaint();
     }
+    p.galley(
+        egui::pos2(x0 + icon_w, rect.center().y - galley.size().y / 2.0),
+        galley,
+        fg,
+    );
+    r.on_hover_text(tip).clicked()
 }

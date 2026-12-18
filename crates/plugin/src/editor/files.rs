@@ -38,6 +38,7 @@ pub struct DialogSlot {
 }
 
 /// A file dialog, described in plain data so it can be shown from another thread.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 struct DialogSpec {
     save: bool,
     name: String,
@@ -48,6 +49,23 @@ struct DialogSpec {
 
 impl DialogSpec {
     /// Show the dialog and wait for it. Never call this inside a frame.
+    #[cfg(target_os = "android")]
+    fn show(self) -> Option<PathBuf> {
+        use crate::host::bridge;
+        let bridge = bridge::get()?;
+        if self.save {
+            // Android has no save dialog: write into the app's exports folder, then share the
+            // file from there (see `write_file`).
+            let dir = bridge.files_dir().join("exports");
+            std::fs::create_dir_all(&dir).ok()?;
+            Some(dir.join(self.name))
+        } else {
+            let mimes: Vec<&str> = self.exts.iter().map(|_| "*/*").take(1).collect();
+            bridge.pick(&mimes)
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn show(self) -> Option<PathBuf> {
         let mut d = rfd::FileDialog::new().add_filter(self.filter, &self.exts);
         if let Some(dir) = self.dir {
@@ -221,6 +239,12 @@ impl NumeralsEditor {
         match std::fs::write(path, bytes) {
             Ok(()) => {
                 self.say(format!("{what} saved to {}", path.display()));
+                #[cfg(target_os = "android")]
+                if let Some(b) = crate::host::bridge::get()
+                    && path.starts_with(b.files_dir().join("exports"))
+                {
+                    b.share(path, crate::host::bridge::mime_of(path));
+                }
                 true
             }
             Err(e) => {

@@ -7,10 +7,27 @@
 //! Programmer's Reference Guide" v2). All of that is in the profile except the screen text.
 
 use crate::midi_profile::{Message, Profile, Screen, pick};
+#[cfg(not(target_os = "android"))]
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
-use nice_plug_egui::RepaintNotifier;
+#[cfg(target_os = "android")]
+use no_midi::{MidiInputConnection, MidiOutputConnection};
+
+/// Android has no MIDI backend here (midir has none): a controller is never found.
+#[cfg(target_os = "android")]
+mod no_midi {
+    pub struct MidiInputConnection<T>(std::marker::PhantomData<T>);
+    pub struct MidiOutputConnection;
+    impl MidiOutputConnection {
+        pub fn send(&mut self, _msg: &[u8]) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+}
+use crate::host::RepaintNotifier;
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+#[cfg(not(target_os = "android"))]
+use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 const SCAN_EVERY: Duration = Duration::from_secs(2);
@@ -110,6 +127,12 @@ impl Device {
         }
     }
 
+    #[cfg(target_os = "android")]
+    fn scan(&mut self) {
+        self.last_scan = Some(Instant::now());
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn scan(&mut self) {
         self.last_scan = Some(Instant::now());
         if let Ok(input) = MidiInput::new("Numerals scan") {
@@ -257,6 +280,16 @@ impl Drop for Device {
     }
 }
 
+#[cfg(target_os = "android")]
+fn connect(
+    _profile: &Profile,
+    _port: Option<&str>,
+    _repaint: Option<RepaintNotifier>,
+) -> Option<Conn> {
+    None
+}
+
+#[cfg(not(target_os = "android"))]
 fn connect(
     profile: &Profile,
     port: Option<&str>,

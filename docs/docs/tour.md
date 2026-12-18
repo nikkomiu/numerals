@@ -16,28 +16,38 @@ From top to bottom:
 - **Left:** the app's name. In the plugin, and in the app on Windows and on Linux desktops
   without a global menu bar, the **File**, **Edit** and **View** menus are here too. On macOS
   they live in the system menu bar.
-- **Centre:** the transport and the section's settings:
+- **Centre:** the transport, then two dropdowns:
   - **Play** (green; it turns into a red **Stop** while playing), **Record** (the red dot: click
-    to arm it; it pulses while recording) and the **tempo**. Drag the tempo left or right to change
-    it (<kbd>Shift</kbd> for fine steps), or click it to type one. In the plugin, a link button
+    to arm it; it pulses while recording) and **Loop/Once**. Loop/Once is one button: lit with
+    the loop icon while the section repeats, unlit with the once icon while it plays one time.
+    Its tooltip says which it is now and what a click switches to. In the plugin, a link button
     sits in front: linked, Numerals follows your DAW's tempo and transport; unlinked, it uses its
     own tempo and Play button.
-  - The **key**: click it for the circle of fifths and the mode list.
-  - The **meter**, such as 4/4.
-  - **Loop** or **Once**: whether the section repeats or plays one time.
-  The tempo, key and meter sit side by side as one control that runs the height of the bar.
+  - The **key** dropdown shows the key over the tempo and meter, such as `E Major` over
+    `96 BPM · 4/4`. Its menu has **Tempo** on the left and **Meter** on the right, each with −
+    and + buttons (drag or type the tempo number), above the circle of fifths and the mode list.
+    See [Key, meter and tempo](guide/sections.md#key-meter-and-tempo).
+  - The **section** dropdown shows the open section's name over its place in the song, such as
+    `1 of 2 · 8 bars`. See below.
+  Both dropdowns run the height of the bar and sit side by side.
 - **Right:** buttons that show or hide, from left to right, the melody grid, the
   [piano and fretboard](guide/keys.md), the outputs (an inspector tab, with the mixer in the
   app), the palette and the inspector. On Windows and Linux the window buttons follow.
 
-## The section bar
+## The section menu
 
-![The section bar](/img/screenshots/section-bar.png)
+![The section menu](/img/screenshots/section-menu.png)
 
-Your song's sections as tabs (Verse, Chorus…), with **+** and **−** to add and remove them, and
-the open section's **length** in bars, at the right-hand end. In the plugin, **Starts at** sets
-where the section begins on the DAW's timeline, beside it. See [Sections](guide/sections.md).
+The section dropdown opens a menu with:
 
+- **Length** at the top: how many bars the open section has. In the plugin, **Starts at** is
+  here too, and sets where the section begins on the DAW's timeline.
+- **Sections**: one numbered row per section, with its length. Click a row to open it. The open
+  section is highlighted. Each row has buttons to rename it (the name becomes a text field in the
+  row), and to move it up or down.
+- A red **Remove** button (it asks you to confirm) and a purple **Add** button.
+
+See [Sections](guide/sections.md).
 
 ## The melody grid and the chord staff
 

@@ -5,8 +5,8 @@
 //! newest snapshot and is the only thread that talks to the host's event queues. Playback never
 //! depends on the editor window.
 
+use host::{EditorState, RepaintNotifier};
 use nice_plug::prelude::*;
-use nice_plug_egui::{EguiEditorState, RepaintNotifier};
 use numerals_model::PlayMode;
 use numerals_sequencer::{
     BlockInfo, HostTransport, MAX_INPUT_EVENTS, NoteOut, Sequencer, Snapshot,
@@ -14,9 +14,12 @@ use numerals_sequencer::{
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod app;
 mod editor;
 pub mod fonts;
+pub mod host;
 pub mod library;
 pub mod look;
 pub mod midi_profile;
@@ -156,7 +159,7 @@ const MAX_AUDIO_EVENTS: usize = numerals_sequencer::engine::MAX_BLOCK_EVENTS;
 pub struct Numerals {
     params: Arc<NumeralsParams>,
     shared: Arc<Shared>,
-    editor_state: Arc<EguiEditorState>,
+    editor_state: Arc<EditorState>,
     repaint: RepaintNotifier,
 
     snapshot_rx: triple_buffer::Output<Snapshot>,
@@ -164,6 +167,8 @@ pub struct Numerals {
     input_tx: rtrb::Producer<InputMsg>,
     /// MIDI input notes this block: (frame, on, key, velocity).
     input_events: [(u32, bool, u8, f32); MAX_INPUT_EVENTS],
+    /// How many of `input_events` are filled this block.
+    n_input: usize,
     sequencer: Sequencer,
     synth: PreviewSynth,
     /// Lanes that use a sound-pack instrument play here instead of `synth`.
@@ -212,6 +217,7 @@ impl Default for Numerals {
             audition_rx,
             input_tx,
             input_events: [(0, false, 0, 0.0); MAX_INPUT_EVENTS],
+            n_input: 0,
             sequencer: Sequencer::new(),
             synth: PreviewSynth::new(48_000.0),
             pack: Default::default(),
@@ -223,6 +229,180 @@ impl Default for Numerals {
     }
 }
 
+impl Numerals {
+    /// Set the sample rate and the largest block `run_block` will be given.
+    pub fn prepare(&mut self, sample_rate: f32, max_block: u32) {
+        self.sample_rate = sample_rate;
+        self.synth.set_sample_rate(sample_rate);
+        self.pack.prepare(max_block.max(64) as usize);
+        // The editor rebuilds the pack's synthesizer for this rate.
+        self.shared
+            .sample_rate
+            .store(sample_rate.round() as u32, Ordering::Relaxed);
+    }
+
+    /// Take one note from a MIDI input: track held keys, echo it through the melody lane and
+    /// keep it for the editor. Call before `run_block`, in the order the notes arrived.
+    pub fn note_input(&mut self, frame: u32, on: bool, key: u8, vel: f32) {
+        self.shared.held.set(key, on);
+        self.sequencer.input_note(frame, on, key, vel);
+        if self.n_input < MAX_INPUT_EVENTS {
+            self.input_events[self.n_input] = (frame, on, key, vel);
+            self.n_input += 1;
+        }
+    }
+
+    /// Run the sequencer and the preview sounds for one block, filling `channels` (left and
+    /// right) with audio. `send` gets each note that goes out as MIDI. This is what the plugin's
+    /// `process` and the Android app's audio callback both run.
+    pub fn run_block(
+        &mut self,
+        channels: &mut [&mut [f32]],
+        frames: u32,
+        host: HostTransport,
+        send: &mut dyn FnMut(&NoteOut),
+    ) {
+        // Auditions from the editor.
+        while let Ok(msg) = self.audition_rx.pop() {
+            match msg {
+                AuditionMsg::Start { what, beats } => self.sequencer.audition_start(what, beats),
+                AuditionMsg::Stop => self.sequencer.audition_stop(),
+            }
+        }
+
+        let snap = self.snapshot_rx.read();
+        // The standalone wrapper reports a transport that always plays, so the app ignores it
+        // and runs from its own play button and tempo.
+        let host = if self.shared.standalone.load(Ordering::Relaxed) {
+            HostTransport::default()
+        } else {
+            host
+        };
+        let info = BlockInfo {
+            frames,
+            sample_rate: self.sample_rate as f64,
+            chord_octave: self.params.chord_octave.value() as i8,
+            bass_octave: self.params.bass_octave.value() as i8,
+            melody_octave: self.params.melody_octave.value() as i8,
+            velocity: self.params.velocity.value() as f32 / 127.0,
+            preview_playing: self.shared.preview_playing.load(Ordering::Relaxed),
+            // 0 follows the editor; 1 and up are section numbers.
+            section: (self.params.section.value() as usize).checked_sub(1),
+            start_bars: self.params.start_bars.value() as u32,
+            start_beats: self.params.start_beats.value() as u32,
+            muted: [
+                self.params.chord_mute.value(),
+                self.params.bass_mute.value(),
+                self.params.melody_mute.value(),
+            ],
+        };
+
+        let audio_events = &mut self.audio_events;
+        let mut n_audio = 0usize;
+        let status = self
+            .sequencer
+            .process(snap, &host, &info, &mut |e: NoteOut| {
+                if e.midi {
+                    send(&e);
+                }
+                if e.audio && n_audio < MAX_AUDIO_EVENTS {
+                    audio_events[n_audio] = (
+                        e.frame,
+                        e.on,
+                        e.lane.index(),
+                        e.key,
+                        e.channel,
+                        e.note_id,
+                        e.velocity,
+                    );
+                    n_audio += 1;
+                }
+            });
+
+        // Render the preview synth and the sound pack, split at each event.
+        let gain = self.params.preview_volume.smoothed.next_step(frames);
+        let mut lane_gains = self.shared.prefs.levels.get();
+        lane_gains[0] *= self.params.chord_level.smoothed.next_step(frames);
+        lane_gains[1] *= self.params.bass_level.smoothed.next_step(frames);
+        lane_gains[2] *= self.params.melody_level.smoothed.next_step(frames);
+        self.pack.poll(&self.shared.sound_slot);
+        let sounds: [numerals_model::Sound; numerals_model::LANES] =
+            std::array::from_fn(|i| snap.lanes[i].sound);
+        let lane_pans = self.shared.prefs.pans.get();
+        self.pack.sync(sounds, lane_gains, lane_pans);
+        for ch in channels.iter_mut() {
+            ch.fill(0.0);
+        }
+        if channels.len() >= 2 {
+            let (l, r) = channels.split_at_mut(1);
+            let (left, right) = (&mut *l[0], &mut *r[0]);
+            let mut pos = 0usize;
+            for &(frame, on, lane, key, channel, id, vel) in &self.audio_events[..n_audio] {
+                let f = (frame as usize).min(frames as usize);
+                self.synth
+                    .render(left, right, pos, f, gain, lane_gains, lane_pans);
+                self.pack.render(left, right, pos, f, gain);
+                pos = f;
+                if on {
+                    if self.pack.plays(sounds[lane]) {
+                        self.pack.note_on(lane, key, vel);
+                    } else {
+                        self.synth.note_on(lane, key, channel, id, vel);
+                    }
+                } else {
+                    // Both, in case the lane's sound changed while the note held.
+                    self.synth.note_off(key, channel, id);
+                    self.pack.note_off(lane, key);
+                }
+            }
+            self.synth.render(
+                left,
+                right,
+                pos,
+                frames as usize,
+                gain,
+                lane_gains,
+                lane_pans,
+            );
+            self.pack.render(left, right, pos, frames as usize, gain);
+        }
+
+        let n_input = std::mem::take(&mut self.n_input);
+        // Input notes for the editor, placed in the active section.
+        if self.shared.input_listen.load(Ordering::Relaxed) {
+            let sec = snap.active_section();
+            let bpf = status.tempo / 60.0 / self.sample_rate as f64;
+            for &(frame, on, key, vel) in &self.input_events[..n_input] {
+                let beat = match (status.playing, status.section_beat, sec) {
+                    (true, Some(b), Some(sec)) => {
+                        let b = b + frame as f64 * bpf;
+                        match sec.play_mode {
+                            PlayMode::Loop => b.rem_euclid(sec.len),
+                            PlayMode::Once if b < sec.len => b,
+                            PlayMode::Once => f64::NAN,
+                        }
+                    }
+                    _ => f64::NAN,
+                };
+                let _ = self.input_tx.push(InputMsg {
+                    on,
+                    key,
+                    velocity: (vel * 127.0).round().clamp(1.0, 127.0) as u8,
+                    beat,
+                    section: sec.map_or(0, |s| s.id),
+                });
+            }
+        }
+
+        self.shared.status.store(&status);
+        if (status != self.last_status || n_input > 0) && self.editor_state.is_open() {
+            self.repaint.request_repaint();
+        }
+        self.last_status = status;
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 impl Plugin for Numerals {
     const NAME: &'static str = "Numerals";
     const VENDOR: &'static str = "Numerals contributors";
@@ -263,14 +443,7 @@ impl Plugin for Numerals {
         {
             app::restore_session(&self.shared);
         }
-        self.sample_rate = buffer_config.sample_rate;
-        self.synth.set_sample_rate(buffer_config.sample_rate);
-        self.pack
-            .prepare(buffer_config.max_buffer_size.max(64) as usize);
-        // The editor rebuilds the pack's synthesizer for this rate.
-        self.shared
-            .sample_rate
-            .store(buffer_config.sample_rate.round() as u32, Ordering::Relaxed);
+        self.prepare(buffer_config.sample_rate, buffer_config.max_buffer_size);
         true
     }
 
@@ -288,16 +461,8 @@ impl Plugin for Numerals {
     ) -> ProcessStatus {
         let frames = buffer.samples() as u32;
 
-        // Auditions from the editor.
-        while let Ok(msg) = self.audition_rx.pop() {
-            match msg {
-                AuditionMsg::Start { what, beats } => self.sequencer.audition_start(what, beats),
-                AuditionMsg::Stop => self.sequencer.audition_stop(),
-            }
-        }
-
         // MIDI input: track held keys, echo through the melody lane, and keep for the editor.
-        let mut n_input = 0usize;
+        self.n_input = 0;
         while let Some(event) = context.next_event() {
             let (frame, on, key, vel) = match event {
                 NoteEvent::NoteOn {
@@ -311,152 +476,22 @@ impl Plugin for Numerals {
             };
             // A wildcard key (any note) has no pitch to track.
             let Some(key) = key.number() else { continue };
-            self.shared.held.set(key, on);
-            self.sequencer.input_note(frame, on, key, vel);
-            if n_input < MAX_INPUT_EVENTS {
-                self.input_events[n_input] = (frame, on, key, vel);
-                n_input += 1;
-            }
+            self.note_input(frame, on, key, vel);
         }
 
-        let snap = self.snapshot_rx.read();
         let t = context.transport();
-        // The standalone wrapper reports a transport that always plays, so the app ignores it
-        // and runs from its own play button and tempo.
-        let host = if self.shared.standalone.load(Ordering::Relaxed) {
-            HostTransport::default()
-        } else {
-            HostTransport {
-                playing: t.playing,
-                tempo: t.tempo,
-                pos_beats: t.pos_beats(),
-                time_sig: match (t.time_sig_numerator, t.time_sig_denominator) {
-                    (Some(n), Some(d)) => Some((n, d)),
-                    _ => None,
-                },
-            }
+        let host = HostTransport {
+            playing: t.playing,
+            tempo: t.tempo,
+            pos_beats: t.pos_beats(),
+            time_sig: match (t.time_sig_numerator, t.time_sig_denominator) {
+                (Some(n), Some(d)) => Some((n, d)),
+                _ => None,
+            },
         };
-        let info = BlockInfo {
-            frames,
-            sample_rate: self.sample_rate as f64,
-            chord_octave: self.params.chord_octave.value() as i8,
-            bass_octave: self.params.bass_octave.value() as i8,
-            melody_octave: self.params.melody_octave.value() as i8,
-            velocity: self.params.velocity.value() as f32 / 127.0,
-            preview_playing: self.shared.preview_playing.load(Ordering::Relaxed),
-            // 0 follows the editor; 1 and up are section numbers.
-            section: (self.params.section.value() as usize).checked_sub(1),
-            start_bars: self.params.start_bars.value() as u32,
-            start_beats: self.params.start_beats.value() as u32,
-            muted: [
-                self.params.chord_mute.value(),
-                self.params.bass_mute.value(),
-                self.params.melody_mute.value(),
-            ],
-        };
-
-        let audio_events = &mut self.audio_events;
-        let mut n_audio = 0usize;
-        let status = self
-            .sequencer
-            .process(snap, &host, &info, &mut |e: NoteOut| {
-                if e.midi {
-                    send_note(context, &e);
-                }
-                if e.audio && n_audio < MAX_AUDIO_EVENTS {
-                    audio_events[n_audio] = (
-                        e.frame,
-                        e.on,
-                        e.lane.index(),
-                        e.key,
-                        e.channel,
-                        e.note_id,
-                        e.velocity,
-                    );
-                    n_audio += 1;
-                }
-            });
-
-        // Render the preview synth and the sound pack, split at each event.
-        let gain = self.params.preview_volume.smoothed.next_step(frames);
-        let mut lane_gains = self.shared.prefs.levels.get();
-        lane_gains[0] *= self.params.chord_level.smoothed.next_step(frames);
-        lane_gains[1] *= self.params.bass_level.smoothed.next_step(frames);
-        lane_gains[2] *= self.params.melody_level.smoothed.next_step(frames);
-        self.pack.poll(&self.shared.sound_slot);
-        let sounds: [numerals_model::Sound; numerals_model::LANES] =
-            std::array::from_fn(|i| snap.lanes[i].sound);
-        let lane_pans = self.shared.prefs.pans.get();
-        self.pack.sync(sounds, lane_gains, lane_pans);
-        let channels = buffer.as_slice();
-        for ch in channels.iter_mut() {
-            ch.fill(0.0);
-        }
-        if channels.len() >= 2 {
-            let (l, r) = channels.split_at_mut(1);
-            let (left, right) = (&mut *l[0], &mut *r[0]);
-            let mut pos = 0usize;
-            for &(frame, on, lane, key, channel, id, vel) in &self.audio_events[..n_audio] {
-                let f = (frame as usize).min(frames as usize);
-                self.synth
-                    .render(left, right, pos, f, gain, lane_gains, lane_pans);
-                self.pack.render(left, right, pos, f, gain);
-                pos = f;
-                if on {
-                    if self.pack.plays(sounds[lane]) {
-                        self.pack.note_on(lane, key, vel);
-                    } else {
-                        self.synth.note_on(lane, key, channel, id, vel);
-                    }
-                } else {
-                    // Both, in case the lane's sound changed while the note held.
-                    self.synth.note_off(key, channel, id);
-                    self.pack.note_off(lane, key);
-                }
-            }
-            self.synth.render(
-                left,
-                right,
-                pos,
-                frames as usize,
-                gain,
-                lane_gains,
-                lane_pans,
-            );
-            self.pack.render(left, right, pos, frames as usize, gain);
-        }
-
-        // Input notes for the editor, placed in the active section.
-        if self.shared.input_listen.load(Ordering::Relaxed) {
-            let sec = snap.active_section();
-            let bpf = status.tempo / 60.0 / self.sample_rate as f64;
-            for &(frame, on, key, vel) in &self.input_events[..n_input] {
-                let beat = match (status.playing, status.section_beat, sec) {
-                    (true, Some(b), Some(sec)) => {
-                        let b = b + frame as f64 * bpf;
-                        match sec.play_mode {
-                            PlayMode::Loop => b.rem_euclid(sec.len),
-                            PlayMode::Once if b < sec.len => b,
-                            PlayMode::Once => f64::NAN,
-                        }
-                    }
-                    _ => f64::NAN,
-                };
-                let _ = self.input_tx.push(InputMsg {
-                    on,
-                    key,
-                    velocity: (vel * 127.0).round().clamp(1.0, 127.0) as u8,
-                    beat,
-                    section: sec.map_or(0, |s| s.id),
-                });
-            }
-        }
-
-        self.shared.status.store(&status);
-        if (status != self.last_status || n_input > 0) && self.editor_state.is_open() {
-            self.repaint.request_repaint();
-        }
-        self.last_status = status;
+        self.run_block(buffer.as_slice(), frames, host, &mut |e| {
+            send_note(context, e)
+        });
 
         // Keep processing while silent: the sequence must run with no audio input.
         ProcessStatus::KeepAlive
@@ -472,6 +507,7 @@ impl Plugin for Numerals {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn send_note<P: Plugin>(context: &mut impl ProcessContext<P>, e: &NoteOut) {
     use nice_plug::midi::{Channel, Key, VoiceID};
     let voice_id = VoiceID::ID(e.note_id);
@@ -498,6 +534,7 @@ fn send_note<P: Plugin>(context: &mut impl ProcessContext<P>, e: &NoteOut) {
     let _ = context.try_send_event(event);
 }
 
+#[cfg(not(target_os = "android"))]
 impl ClapPlugin for Numerals {
     const CLAP_ID: &'static str = "io.github.nikkomiu.numerals";
     const CLAP_DESCRIPTION: Option<&'static str> =
@@ -512,4 +549,5 @@ impl ClapPlugin for Numerals {
     ];
 }
 
+#[cfg(not(target_os = "android"))]
 nice_export_clap!(Numerals);

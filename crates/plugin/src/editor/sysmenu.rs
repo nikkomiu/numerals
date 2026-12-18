@@ -10,7 +10,7 @@
 //! Chosen commands queue up here and the editor takes them on its next frame.
 
 use super::menus::{Menu, MenuCmd};
-use nice_plug_egui::RepaintNotifier;
+use crate::host::RepaintNotifier;
 use std::sync::Mutex;
 
 static PENDING: Mutex<Vec<MenuCmd>> = Mutex::new(Vec::new());

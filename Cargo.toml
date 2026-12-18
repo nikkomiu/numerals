@@ -8,6 +8,7 @@ members = [
     "crates/score",
     "crates/plugin",
     "crates/app",
+    "crates/android",
     "xtask",
 ]
 

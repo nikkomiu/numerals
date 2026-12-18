@@ -5,41 +5,47 @@ title: Sections
 # Sections
 
 A song is a list of sections, such as Verse and Chorus. Each has its own chords, melody,
-key, meter and length. The section bar sits above the chord staff.
+key, meter and length. The open section's name is a dropdown in the top bar, beside the key
+dropdown. Press it to open the section menu.
 
-![The section bar](/img/screenshots/section-bar.png)
+![The section menu](/img/screenshots/section-menu.png)
 
 ## Working with sections
 
-- **Open** a section by clicking its pill. <kbd>Shift</kbd>+<kbd>Page Up</kbd> and
+- **Open** a section by clicking its row. <kbd>Shift</kbd>+<kbd>Page Up</kbd> and
   <kbd>Shift</kbd>+<kbd>Page Down</kbd> step through them from the staff.
-- **Rename** a section by double-clicking its pill. Press <kbd>Enter</kbd> or click anywhere
-  else to keep the name, or <kbd>Escape</kbd> to cancel.
-- **Reorder** sections by dragging a pill left or right. A line shows where it will land.
-- **Add** a section with **+**, and **remove** the open one with **−**. Removing can be undone.
+- **Rename** a section with the pencil button on its row. The name becomes a text field in the
+  row: press <kbd>Enter</kbd> or click anywhere else to keep the name, or <kbd>Escape</kbd> to
+  cancel.
+- **Reorder** sections with the up and down arrow buttons on each row.
+- **Add** a section with the purple **Add** button. **Remove** the open one with the red
+  **Remove** button, then confirm. Removing can be undone.
+- **Length**, at the top of the menu, sets how many bars the open section has, from 1 to 256.
+  Step it with − and +, or drag or type the number. A last bar with nothing in it (no chord and
+  no note) is not played or exported, so an empty bar left by moving or deleting the last note
+  adds no silence.
 
-With more than four sections, the pills become a dropdown showing the open section and its
-number. Press it and drag to a section, then let go to open it, or click to open the list and
-click one. The list opens with the open section over the button. While the list is open, drag
-a section up or down to reorder it (letting go outside the list cancels), and double-click one
-to rename it.
-- **Length** sets how many bars the section has, from 1 to 256. A last bar with nothing in it (no chord and no note) is not played or exported, so
-  an empty bar left by moving or deleting the last note adds no silence.
+## Key, meter and tempo
 
-## Key, meter and play mode
+These describe the whole section rather than one chord, so they sit together in the key
+dropdown in the middle of the top bar. It shows the key over the tempo and meter. Open it for:
 
-The open section's key, meter and play mode sit in the middle of the top bar, beside the
-tempo, because they describe the whole section rather than one chord.
+![The key dropdown](/img/screenshots/key-picker.png)
 
-- **Key** opens the circle of fifths. Pick a tonic on the circle and a mode below it: major,
-  minor, the church modes, harmonic minor and Phrygian dominant. The chords keep their numerals,
-  so changing the key transposes the section.
+- **Tempo**, on the left: step it a beat per minute with − and +, or drag or type the number.
+  When the plugin is linked to the host, it shows the host's tempo instead.
+- **Meter**, on the right: the number of quarter-note beats in a bar. − and + step through 2, 3,
+  4, 5, 6, 9 and 12. In the plugin, **Match host** appears when the host's time signature
+  differs from the section's.
+- **Key**: the circle of fifths. Pick a tonic on the circle and a mode below it: major, minor,
+  the church modes, harmonic minor and Phrygian dominant. The chords keep their numerals, so
+  changing the key transposes the section.
 
-  ![The key picker](/img/screenshots/key-picker.png)
+## Loop or once
 
-- **Meter** is the number of quarter-note beats in a bar: 2, 3, 4, 5, 6, 9 or 12. In the
-  plugin, **Match host** appears when the host's time signature differs from the section's.
-- **Loop** repeats the section; **Once** plays it through and stops.
+The **Loop/Once** button beside Record sets whether the open section repeats or plays one time.
+It is lit while the section loops. Click it to switch; its tooltip names the current mode and
+what the click will do.
 
 ## What plays
 

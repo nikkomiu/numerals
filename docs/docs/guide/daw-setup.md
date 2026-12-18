@@ -35,7 +35,7 @@ See [Files](files.md).
 The link button at the left of the top bar sets how Numerals keeps time.
 
 - **Linked** (the default): Numerals follows the host's tempo and transport. Press play in the
-  host to hear the open section. Set **Starts at** in the section bar to the bar and beat where
+  host to hear the open section. Set **Starts at** in the section menu to the bar and beat where
   the section begins in your arrangement, and it plays in place.
 - **Unlinked**: Numerals ignores the host's transport and plays the open section at the song
   tempo with its own **Play** button or <kbd>Space</kbd>. This is handy for trying ideas without

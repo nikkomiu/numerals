@@ -81,6 +81,7 @@ impl PreviewSynth {
         self.lp_coef = 1.0 - (-2.0 * std::f32::consts::PI * cutoff / sr).exp();
     }
 
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn reset(&mut self) {
         self.voices = [SILENT; VOICES];
     }
