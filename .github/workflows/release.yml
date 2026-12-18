@@ -392,6 +392,8 @@ jobs:
     name: macOS App Store
     needs: check-version
     runs-on: macos-26
+    # A signing prompt nobody can answer would otherwise hold the job for hours.
+    timeout-minutes: 45
     # The Apple Distribution certificate and the API key are the iOS job's.
     environment: ios-release
     env:

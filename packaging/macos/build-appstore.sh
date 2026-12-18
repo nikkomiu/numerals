@@ -67,7 +67,10 @@ if [[ -n "${MAC_APP_IDENTITY:-}" && -n "${MAC_INSTALLER_IDENTITY:-}" && -n "${MA
   fi
   codesign --force --options runtime --timestamp --sign "$MAC_APP_IDENTITY" --entitlements "$entitlements" "$app"
   codesign --verify --strict "$app"
-  productbuild --component "$app" /Applications --sign "$MAC_INSTALLER_IDENTITY" "$out/Numerals.pkg"
+  # Signed with productsign: the runner's keychain lets it use the key, while productbuild
+  # --sign would wait at a permission prompt nobody sees.
+  productbuild --component "$app" /Applications "$work/unsigned.pkg"
+  productsign --sign "$MAC_INSTALLER_IDENTITY" "$work/unsigned.pkg" "$out/Numerals.pkg"
   echo "built $out/Numerals.pkg"
 else
   codesign --force --sign - --entitlements "$entitlements" "$app"
