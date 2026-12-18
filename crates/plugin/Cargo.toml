@@ -15,6 +15,8 @@ crate-type = ["cdylib", "lib"]
 default = []
 # Panic on any allocation in the audio thread. Enabled in debug CI builds.
 assert_process_allocs = ["nice-plug/assert_process_allocs"]
+# The build for the Mac App Store: sandboxed, and updated by the store.
+app-store = ["standalone", "objc2-foundation/NSData", "objc2-foundation/NSURL", "objc2-foundation/NSError", "objc2-foundation/NSArray"]
 # The standalone app (audio through cpal or JACK, MIDI through midir).
 standalone = [
     "nice-plug/standalone",

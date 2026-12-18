@@ -14,7 +14,8 @@ name: Release
 # ANDROID_KEYSTORE (base64), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD
 # in the android-release environment, which only v* tags can use.
 #
-# The iOS app is signed and uploaded to TestFlight; it is not attached to the GitHub release.
+# The iOS app and a sandboxed Mac App Store build of the standalone app are signed and uploaded to
+# TestFlight; they are not attached to the GitHub release.
 #
 # Releases are unsigned (macOS gets an ad-hoc signature) and iOS is skipped until these secrets
 # exist. packaging/SIGNING.md explains how to create them.
@@ -385,6 +386,67 @@ jobs:
           trap 'rm -rf "$keys"' EXIT
           printf '%s\n' "$APPSTORE_API_KEY" > "$keys/AuthKey_$APPSTORE_API_KEY_ID.p8"
           xcrun altool --upload-app --type ios --file packaging/ios/build/Numerals.ipa \
+            --apiKey "$APPSTORE_API_KEY_ID" --apiIssuer "$APPSTORE_API_ISSUER_ID"
+
+  macos-app-store:
+    name: macOS App Store
+    needs: check-version
+    runs-on: macos-26
+    # The Apple Distribution certificate and the API key are the iOS job's.
+    environment: ios-release
+    env:
+      MAC_PROVISIONING_PROFILE: ${{ secrets.MAC_PROVISIONING_PROFILE }}
+    steps:
+      - name: Check for signing secrets
+        if: env.MAC_PROVISIONING_PROFILE == ''
+        run: echo "::notice::No Mac App Store secrets, so nothing was built or uploaded."
+      - uses: actions/checkout@v5
+        if: env.MAC_PROVISIONING_PROFILE != ''
+        with:
+          # The app icon is stored in Git LFS.
+          lfs: true
+      - name: Set the version
+        if: env.MAC_PROVISIONING_PROFILE != ''
+        run: .github/scripts/set-version.sh tag
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.MAC_PROVISIONING_PROFILE != ''
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        if: env.MAC_PROVISIONING_PROFILE != ''
+      - name: Build and sign the package
+        if: env.MAC_PROVISIONING_PROFILE != ''
+        env:
+          APP_P12: ${{ secrets.IOS_CERTIFICATE_P12 }}
+          APP_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
+          INSTALLER_PASSWORD: ${{ secrets.MAC_INSTALLER_PASSWORD }}
+        run: |
+          app_kc="$(P12_BASE64="$APP_P12" P12_PASSWORD="$APP_PASSWORD" .github/scripts/apple-keychain.sh store-app)"
+          pkg_kc="$(P12_BASE64="$INSTALLER_P12" P12_PASSWORD="$INSTALLER_PASSWORD" .github/scripts/apple-keychain.sh store-pkg)"
+          app_identity="$(security find-identity -v -p codesigning "$app_kc" | awk '/Apple Distribution/ {print $2; exit}')"
+          pkg_identity="$(security find-identity -v "$pkg_kc" | awk '/3rd Party Mac Developer Installer/ {print $2; exit}')"
+          if [[ -z "$app_identity" || -z "$pkg_identity" ]]; then
+            echo "::error::Need a valid Apple Distribution and Mac Installer Distribution identity"
+            exit 1
+          fi
+          echo "$MAC_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/numerals.provisionprofile"
+          MAC_APP_IDENTITY="$app_identity" MAC_INSTALLER_IDENTITY="$pkg_identity" \
+            MAC_PROFILE="$RUNNER_TEMP/numerals.provisionprofile" \
+            MAC_BUILD_NUMBER="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" packaging/macos/build-appstore.sh
+      - name: Upload to TestFlight
+        if: env.MAC_PROVISIONING_PROFILE != ''
+        env:
+          APPSTORE_API_KEY: ${{ secrets.APPSTORE_API_KEY }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+        run: |
+          # Where altool looks for the key.
+          keys="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys"
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$APPSTORE_API_KEY" > "$keys/AuthKey_$APPSTORE_API_KEY_ID.p8"
+          xcrun altool --upload-app --type macos --file packaging/macos/build/Numerals.pkg \
             --apiKey "$APPSTORE_API_KEY_ID" --apiIssuer "$APPSTORE_API_ISSUER_ID"
 
   web:
