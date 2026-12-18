@@ -333,7 +333,8 @@ jobs:
   ios:
     name: iOS
     needs: check-version
-    runs-on: macos-26
+    # The App Store takes only builds made with the iOS 27 SDK from April 2027.
+    runs-on: xcode-27
     # Holds the Apple secrets, which only v* tags can use.
     environment: ios-release
     env:

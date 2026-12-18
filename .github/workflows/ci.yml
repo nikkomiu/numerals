@@ -133,7 +133,8 @@ jobs:
 
   ios:
     name: iOS
-    runs-on: macos-26
+    # The App Store takes only builds made with the iOS 27 SDK from April 2027.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
         with:
@@ -146,6 +147,26 @@ jobs:
       # Unsigned: only release tags get the Apple certificates.
       - name: Build for a device
         run: packaging/ios/build.sh --device
+      # An app can build against a new SDK and still not start, so start it.
+      - name: Launch in the Simulator
+        run: |
+          udid="$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[]
+            | select(.key | test("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid')"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid"
+          packaging/ios/build.sh --install
+          sleep 20
+          xcrun simctl io "$udid" screenshot ios-launch.png
+          if ! xcrun simctl spawn "$udid" launchctl list | grep -q 'UIKitApplication:io.github.nikkomiu.numerals'; then
+            echo "::error::The app is not running 20 seconds after launch"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ios-launch-screenshot
+          path: ios-launch.png
+          if-no-files-found: ignore
 
   android:
     name: Android

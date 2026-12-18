@@ -39,6 +39,9 @@ nice-log = { path = "vendor/nice-log" }
 # Local copy of egui-wgpu that sizes the iOS surface to the whole screen (search "Numerals
 # patch" in vendor/egui-wgpu/src/winit.rs).
 egui-wgpu = { path = "vendor/egui-wgpu" }
+# Local copy of winit with UIScene support, which iOS apps built with the iOS 27 SDK need
+# (search "Numerals patch" in vendor/winit). Drop it once a winit release has it.
+winit = { path = "vendor/winit" }
 
 [profile.release]
 lto = "thin"
