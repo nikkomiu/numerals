@@ -6,7 +6,9 @@ use super::widgets;
 use crate::update::CURRENT;
 use egui::{Align2, RichText, vec2};
 
-const WIDTH: f32 = 360.0;
+const WIDTH: f32 = 440.0;
+/// Room at each side of the text.
+const PAD: i8 = 32;
 const ICON_SIZE: f32 = 96.0;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -68,9 +70,17 @@ impl NumeralsEditor {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 super::settings::header(ui, "About Numerals", &mut open);
+                // As tall as its contents, and scrolling only when the window is shorter. The
+                // minimum keeps the dialog's default height from cutting it off.
+                let height = ctx.content_rect().height() - 90.0;
                 egui::ScrollArea::vertical()
-                    .max_height(ctx.content_rect().height() - 90.0)
-                    .show(ui, |ui| body(ui, icon.as_ref()));
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(PAD, 0))
+                            .show(ui, |ui| body(ui, icon.as_ref()));
+                    });
             });
         self.about.open = open;
     }
