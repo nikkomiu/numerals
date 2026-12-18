@@ -336,6 +336,13 @@ pub fn model(st: &MenuState) -> Vec<Menu> {
             items: vec![act(MenuCmd::Welcome, "Show welcome screen", None)],
         });
     }
+    // Where the system has no app menu to hold it.
+    if !st.app_menu {
+        menus.push(Menu {
+            title: "Help",
+            items: vec![act(MenuCmd::About, "About Numerals", None)],
+        });
+    }
     // In a plugin the host owns ⌘S, ⌘Z and the rest, so the menus promise no shortcuts.
     if !st.standalone {
         for m in &mut menus {
@@ -459,11 +466,7 @@ impl NumeralsEditor {
             MenuCmd::Undo => self.undo(),
             MenuCmd::Redo => self.redo(),
             MenuCmd::Settings => self.open_settings(),
-            MenuCmd::About => {
-                if let Some(m) = &self.system_menu {
-                    m.about();
-                }
-            }
+            MenuCmd::About => self.about.open = true,
             MenuCmd::Quit => {
                 if self.standalone {
                     self.win_cmds.push(super::chrome::WinCmd::Close);

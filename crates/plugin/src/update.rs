@@ -9,8 +9,23 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
-/// This build's version.
+/// This build's version, such as `0.2.0-beta.2+sha.1a2b3c4`.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+
+/// The version without the commit: a release's is its tag's.
+pub fn release_version() -> &'static str {
+    CURRENT.split('+').next().unwrap_or(CURRENT)
+}
+
+/// Whether this build came from a release tag. Local (`-dev`) and main (`-preview`) builds have
+/// no release to compare with or show notes for.
+pub fn is_release() -> bool {
+    is_release_version(release_version())
+}
+
+fn is_release_version(v: &str) -> bool {
+    !matches!(v.split_once('-'), Some((_, "dev" | "preview")))
+}
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const LATEST_URL: &str = "https://api.github.com/repos/nikkomiu/numerals/releases/latest";
@@ -61,6 +76,11 @@ impl Checker {
 
     /// Start a check unless one is running.
     pub fn start(&self) {
+        if !is_release() {
+            *self.state.lock() =
+                State::Failed("Development and preview builds don't check for updates.".into());
+            return;
+        }
         {
             let mut s = self.state.lock();
             if matches!(*s, State::Checking) {
@@ -203,6 +223,14 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_release_builds() {
+        assert!(is_release_version("0.2.0"));
+        assert!(is_release_version("0.2.0-beta.2"));
+        assert!(!is_release_version("0.0.1-dev"));
+        assert!(!is_release_version("0.2.0-preview"));
+    }
 
     #[test]
     fn compares_versions() {
