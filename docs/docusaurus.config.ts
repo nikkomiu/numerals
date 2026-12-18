@@ -12,7 +12,7 @@ const config: Config = {
     v4: true,
   },
 
-  url: 'https://nikkomiu.github.io',
+  url: 'https://numerals.miu.guru',
   baseUrl: '/',
   organizationName: 'nikkomiu',
   projectName: 'numerals',

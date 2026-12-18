@@ -19,7 +19,7 @@ It comes as a **CLAP plugin** for your DAW and as a **standalone app**, with the
 - Import and export song files, MIDI files and a plain-text format.
 - Find which chords most often come next with data from Hooktheory.
 
-**Documentation:** <https://nikkomiu.github.io/numerals/> (source in [`docs/`](docs/)).
+**Documentation:** <https://numerals.miu.guru/> (source in [`docs/`](docs/)).
 
 ## Install
 
