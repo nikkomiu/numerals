@@ -21,7 +21,7 @@ packaging/android/build.sh              # -> packaging/android/build/numerals.ap
 packaging/android/build.sh --install    # also install and start it over adb
 ```
 
-`build.sh --help` lists the other options. The APK is signed with the debug key (`~/.android/debug.keystore`, made if missing), so it installs only by sideloading.
+`build.sh --help` lists the other options. A local build is signed with the debug key (`~/.android/debug.keystore`, made if missing), so it installs only by sideloading.
 
 On the phone, turn on Developer options and USB debugging, connect it, and run `--install`. Or copy `numerals.apk` over and open it from a file manager.
 
@@ -41,4 +41,17 @@ Files are written to the app's private `files/exports` folder first and shared f
 
 ## CI and releases
 
-CI builds the APK on every push (the `android` job, kept as a workflow artifact for a week). A release tag builds it again and attaches `Numerals-<version>-android-arm64.apk` to the GitHub release. Release builds are signed with the debug key unless the repository has the secrets `ANDROID_KEYSTORE` (base64 of a keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Keep the same key from release to release, since Android only updates an app that is signed with the key it was installed with.
+CI builds the APK on every push (the `android` job, kept as a workflow artifact for a week) as **Numerals Dev** (`io.github.nikkomiu.numerals.dev`), which installs beside the release. A release tag builds **Numerals** and attaches `Numerals-<version>-android-arm64.apk` to the GitHub release.
+
+## Signing
+
+Each kind of build has its own key, held as secrets in a GitHub environment:
+
+| Build | Environment | Usable from |
+| --- | --- | --- |
+| `main` | `android-main` | the `main` branch |
+| release | `android-release` | `v*` tags (only admins can create, move or delete them) |
+
+Both environments hold `ANDROID_KEYSTORE` (base64 of the keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Pull requests and other branches get neither key and are signed with a throwaway debug key.
+
+Keep a backup of both keystores and their passwords: Android only updates an app signed with the key it was installed with, and GitHub secrets can't be read back. Releases up to 0.1.2 were debug-signed, so uninstall one of those before installing a later release (save songs first).

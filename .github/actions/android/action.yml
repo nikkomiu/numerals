@@ -1,8 +1,14 @@
 name: Build the Android app
 description: Builds packaging/android/build/numerals.apk (needs the repository checked out, with Git LFS).
 inputs:
+  dev:
+    description: Set to true to build Numerals Dev (its own application id).
+    default: "false"
+  require-key:
+    description: Set to true to fail when no keystore is given, instead of using the debug key.
+    default: "false"
   keystore:
-    description: Base64 of a release keystore. Without it the APK is signed with a throwaway debug key.
+    description: Base64 of a signing keystore. Without it the APK is signed with a throwaway debug key.
     default: ""
   keystore-password:
     description: The keystore's password.
@@ -39,17 +45,34 @@ runs:
     - name: Build the APK
       shell: bash
       env:
-        KEYSTORE_B64: ${{ inputs.keystore }}
-        NUMERALS_ANDROID_KEYSTORE_PASSWORD: ${{ inputs.keystore-password }}
-        NUMERALS_ANDROID_KEY_ALIAS: ${{ inputs.key-alias }}
-        NUMERALS_ANDROID_KEY_PASSWORD: ${{ inputs.key-password }}
+        DEV: ${{ inputs.dev }}
       run: |
-        if [[ -n "$KEYSTORE_B64" ]]; then
-          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
-          export NUMERALS_ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
-        else
-          # No release key: build.sh makes a debug keystore, as on a developer's machine.
-          unset NUMERALS_ANDROID_KEYSTORE_PASSWORD NUMERALS_ANDROID_KEY_ALIAS NUMERALS_ANDROID_KEY_PASSWORD
+        args=()
+        [[ "$DEV" == true ]] && args+=(--dev)
+        packaging/android/build.sh ${args[@]+"${args[@]}"}
+    # Signed in its own step, so the key is not there while dependencies' build scripts run.
+    - name: Sign the APK
+      shell: bash
+      env:
+        REQUIRE_KEY: ${{ inputs.require-key }}
+        KEYSTORE_B64: ${{ inputs.keystore }}
+        STORE_PASS: ${{ inputs.keystore-password }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        KEY_PASS: ${{ inputs.key-password }}
+      run: |
+        if [[ -z "$KEYSTORE_B64" ]]; then
+          if [[ "$REQUIRE_KEY" == true ]]; then
+            echo "::error::The signing secrets are missing from this job's environment"
+            exit 1
+          fi
+          echo "No signing key: keeping the debug signature."
+          exit 0
         fi
-        packaging/android/build.sh
-        rm -f "$RUNNER_TEMP/release.keystore"
+        tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+        out=packaging/android/build
+        keystore="$RUNNER_TEMP/signing.keystore"
+        trap 'rm -f "$keystore"' EXIT
+        (umask 077; echo "$KEYSTORE_B64" | base64 --decode > "$keystore")
+        "$tools/apksigner" sign --ks "$keystore" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS \
+          --ks-key-alias "$KEY_ALIAS" --out "$out/numerals.apk" "$out/aligned.apk"
+        "$tools/apksigner" verify --print-certs "$out/numerals.apk"

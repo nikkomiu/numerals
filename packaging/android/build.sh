@@ -6,6 +6,7 @@
 #   packaging/android/build.sh --debug      debug build (slow to run, quick to build)
 #   packaging/android/build.sh --install    also install on the connected device with adb
 #   packaging/android/build.sh --emulator   also build for the x86_64 emulator
+#   packaging/android/build.sh --dev        build "Numerals Dev", which installs beside the release
 #
 # Needs: Rust with the aarch64-linux-android target (and x86_64-linux-android for --emulator),
 # cargo-ndk, the Android NDK and SDK build-tools/platform, and a JDK 17+. The locations come
@@ -19,13 +20,16 @@ out="$here/build"
 
 profile=release
 install=0
+app_id=io.github.nikkomiu.numerals
+label=Numerals
 targets=(arm64-v8a)
 for arg in "$@"; do
   case "$arg" in
     --debug) profile=debug ;;
     --install) install=1 ;;
     --emulator) targets+=(x86_64) ;;
-    -h | --help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --dev) app_id=io.github.nikkomiu.numerals.dev; label="Numerals Dev" ;;
+    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -58,7 +62,7 @@ IFS=. read -r v_major v_minor v_patch <<<"${version%%[-+]*}"
 version_code=$((v_major * 10000 + v_minor * 100 + v_patch))
 
 rm -rf "$out"
-mkdir -p "$out"/{libs,classes,res/drawable,dex}
+mkdir -p "$out"/{libs,classes,res,dex}
 
 echo "==> native library ($profile: ${targets[*]})"
 ndk_args=()
@@ -72,8 +76,8 @@ javac --release 11 -classpath "$android_jar" -d "$out/classes" "$here"/java/io/g
 "$tools/d8" --release --min-api 26 --lib "$android_jar" --output "$out/dex" "$out"/classes/io/github/nikkomiu/numerals/*.class
 
 echo "==> resources and manifest"
-cp "$root/packaging/icons/png/numerals-256.png" "$out/res/drawable/icon.png"
-sed -e "s/@VERSION@/$version/" -e "s/@VERSION_CODE@/$version_code/" "$here/AndroidManifest.xml" > "$out/AndroidManifest.xml"
+cp -R "$here/res/." "$out/res/"
+sed -e "s/@VERSION@/$version/" -e "s/@VERSION_CODE@/$version_code/" -e "s/@APP_ID@/$app_id/g" -e "s/@LABEL@/$label/" "$here/AndroidManifest.xml" > "$out/AndroidManifest.xml"
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
 "$tools/aapt2" link -o "$out/base.apk" -I "$android_jar" --manifest "$out/AndroidManifest.xml" \
   --min-sdk-version 26 --target-sdk-version 34 "$out/res.zip"
@@ -101,7 +105,7 @@ if [[ ! -f "$keystore" ]]; then
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null
 fi
-"$tools/apksigner" sign --ks "$keystore" --ks-pass "pass:$store_pass" --key-pass "pass:$key_pass" \
+SIGN_STORE_PASS="$store_pass" SIGN_KEY_PASS="$key_pass" "$tools/apksigner" sign --ks "$keystore" --ks-pass env:SIGN_STORE_PASS --key-pass env:SIGN_KEY_PASS \
   --ks-key-alias "$key_alias" --out "$out/numerals.apk" "$out/aligned.apk"
 "$tools/apksigner" verify "$out/numerals.apk"
 echo "built $out/numerals.apk ($(du -h "$out/numerals.apk" | cut -f1))"
@@ -110,5 +114,5 @@ if [[ $install -eq 1 ]]; then
   adb="$ANDROID_HOME/platform-tools/adb"
   echo "==> install"
   "$adb" install -r "$out/numerals.apk"
-  "$adb" shell am start -n io.github.nikkomiu.numerals/.NumeralsActivity
+  "$adb" shell am start -n "$app_id/io.github.nikkomiu.numerals.NumeralsActivity"
 fi

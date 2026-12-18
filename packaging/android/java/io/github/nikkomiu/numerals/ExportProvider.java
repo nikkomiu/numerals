@@ -17,12 +17,11 @@ import java.io.FileNotFoundException;
  * that folder is reachable, and only for reading.
  */
 public class ExportProvider extends ContentProvider {
-    private static final String AUTHORITY = "io.github.nikkomiu.numerals.exports";
-
     static Uri uriFor(Context context, File file) {
         return new Uri.Builder()
                 .scheme("content")
-                .authority(AUTHORITY)
+                // The manifest's authority: the application id differs between builds.
+                .authority(context.getPackageName() + ".exports")
                 .appendPath(file.getName())
                 .build();
     }

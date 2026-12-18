@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The three bars of the app icon, inside the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#62A1FE" android:pathData="M37.872,33.840h22.579a4.032,4.032 0,0 1,0 8.064h-22.579a4.032,4.032 0,0 1,0 -8.064z" />
+    <path android:fillColor="#FFD65E" android:pathData="M42.710,49.968h22.579a4.032,4.032 0,0 1,0 8.064h-22.579a4.032,4.032 0,0 1,0 -8.064z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M47.549,66.096h22.579a4.032,4.032 0,0 1,0 8.064h-22.579a4.032,4.032 0,0 1,0 -8.064z" />
+</vector>

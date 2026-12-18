@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.nikkomiu.numerals"
+    package="@APP_ID@"
     android:versionCode="@VERSION_CODE@"
     android:versionName="@VERSION@">
 
@@ -10,14 +10,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:label="Numerals"
-        android:icon="@drawable/icon"
+        android:label="@LABEL@"
+        android:icon="@mipmap/icon"
         android:hasCode="true"
         android:allowBackup="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
-            android:name=".NumeralsActivity"
+            android:name="io.github.nikkomiu.numerals.NumeralsActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
@@ -31,8 +31,8 @@
         </activity>
 
         <provider
-            android:name=".ExportProvider"
-            android:authorities="io.github.nikkomiu.numerals.exports"
+            android:name="io.github.nikkomiu.numerals.ExportProvider"
+            android:authorities="@APP_ID@.exports"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

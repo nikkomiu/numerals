@@ -9,11 +9,11 @@ name: Release
 #
 # The browser version (a zip of static files) is built too, and also goes on the docs site.
 #
-# The Android app (64-bit ARM APK) is built too. It is signed with a throwaway debug key unless
-# these secrets exist: ANDROID_KEYSTORE (base64 .jks/.keystore), ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.
+# The Android app (64-bit ARM APK) is built too, signed with the release key: the secrets
+# ANDROID_KEYSTORE (base64), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD
+# in the android-release environment, which only v* tags can use.
 #
-# Releases are unsigned (macOS gets an ad-hoc signature) until these secrets exist; the signing
+# Desktop releases are unsigned (macOS gets an ad-hoc signature) until these secrets exist; the signing
 # steps are skipped without them:
 #   macOS:   MACOS_CERTIFICATE_P12 (base64 .p12 holding the Developer ID Application and
 #            Installer certificates), MACOS_CERTIFICATE_PASSWORD, MACOS_APP_IDENTITY,
@@ -243,12 +243,14 @@ jobs:
     name: Build (Android)
     needs: check-version
     runs-on: ubuntu-22.04
+    environment: android-release
     steps:
       - uses: actions/checkout@v5
         with:
           lfs: true
       - uses: ./.github/actions/android
         with:
+          require-key: "true"
           keystore: ${{ secrets.ANDROID_KEYSTORE }}
           keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}

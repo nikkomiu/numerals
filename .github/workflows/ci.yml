@@ -100,15 +100,24 @@ jobs:
   android:
     name: Build the Android app
     runs-on: ubuntu-22.04
+    # Only main gets the main signing key; pull requests and other branches use the debug key.
+    environment: ${{ github.ref == 'refs/heads/main' && 'android-main' || '' }}
     steps:
       - uses: actions/checkout@v5
         with:
           # The icon that goes into the APK is stored in Git LFS.
           lfs: true
       - uses: ./.github/actions/android
+        with:
+          dev: "true"
+          require-key: ${{ github.ref == 'refs/heads/main' }}
+          keystore: ${{ secrets.ANDROID_KEYSTORE }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+          key-password: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v5
         with:
-          name: Numerals-android-debug-signed
+          name: Numerals-android-dev
           path: packaging/android/build/numerals.apk
           if-no-files-found: error
           retention-days: 7
