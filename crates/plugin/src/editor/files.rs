@@ -38,7 +38,7 @@ pub struct DialogSlot {
 }
 
 /// A file dialog, described in plain data so it can be shown from another thread.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg_attr(any(target_os = "android", target_arch = "wasm32"), allow(dead_code))]
 struct DialogSpec {
     save: bool,
     name: String,
@@ -65,7 +65,7 @@ impl DialogSpec {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
     fn show(self) -> Option<PathBuf> {
         let mut d = rfd::FileDialog::new().add_filter(self.filter, &self.exts);
         if let Some(dir) = self.dir {
@@ -163,6 +163,24 @@ impl NumeralsEditor {
         }
         let repaint = self.repaint.clone();
         let job_slot = slot.clone();
+        #[cfg(target_arch = "wasm32")]
+        {
+            // The browser saves by downloading, under the suggested name, and opens through
+            // its own file chooser, which answers later.
+            let answer = move |path: Option<PathBuf>| {
+                job_slot.lock().unwrap_or_else(|e| e.into_inner()).answer = Some((action, path));
+                if let Some(r) = &repaint {
+                    r.request_repaint();
+                }
+            };
+            if spec.save {
+                answer(Some(PathBuf::from(spec.name)));
+            } else {
+                crate::fsio::pick(&spec.exts, answer);
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         let started = super::defer::dialog(move || {
             let path = spec.show();
             let mut s = job_slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -172,6 +190,7 @@ impl NumeralsEditor {
                 r.request_repaint();
             }
         });
+        #[cfg(not(target_arch = "wasm32"))]
         if !started {
             slot.lock().unwrap_or_else(|e| e.into_inner()).open = false;
             self.say("Could not open the file dialog");
@@ -225,7 +244,7 @@ impl NumeralsEditor {
                 Err(e) => self.say(format!("Could not export the theme: {e}")),
             },
             FileAction::ImportMidi { in_key } => self.import_mid_at(&song, &path, in_key),
-            FileAction::ImportText => match std::fs::read_to_string(&path) {
+            FileAction::ImportText => match crate::fsio::read_to_string(&path) {
                 Ok(t) => {
                     self.text_dialog.text = t;
                     self.text_dialog.open = true;
@@ -236,7 +255,7 @@ impl NumeralsEditor {
     }
 
     fn write_file(&mut self, path: &Path, bytes: &[u8], what: &str) -> bool {
-        match std::fs::write(path, bytes) {
+        match crate::fsio::write(path, bytes) {
             Ok(()) => {
                 self.say(format!("{what} saved to {}", path.display()));
                 #[cfg(target_os = "android")]
@@ -278,7 +297,7 @@ impl NumeralsEditor {
     }
 
     fn open_song_at(&mut self, path: PathBuf) {
-        match std::fs::read_to_string(&path)
+        match crate::fsio::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|t| from_json(&t).map_err(|e| e.to_string()))
         {
@@ -347,7 +366,7 @@ impl NumeralsEditor {
         if super::chrome::take_close_request() {
             self.close_prompt = true;
             // The prompt takes a few frames to appear; pass egui's requests for them on.
-            self.settle_until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            self.settle_until = web_time::Instant::now() + std::time::Duration::from_secs(2);
             ctx.request_repaint();
         }
         if !self.close_prompt {
@@ -482,7 +501,7 @@ impl NumeralsEditor {
     }
 
     fn import_mid_at(&mut self, song: &Song, path: &Path, in_key: bool) {
-        let bytes = match std::fs::read(path) {
+        let bytes = match crate::fsio::read(path) {
             Ok(b) => b,
             Err(e) => return self.say(format!("Could not read {}: {e}", path.display())),
         };

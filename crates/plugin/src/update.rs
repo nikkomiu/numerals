@@ -6,11 +6,13 @@
 use parking_lot::Mutex;
 use serde::Deserialize;
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 /// This build's version.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const LATEST_URL: &str = "https://api.github.com/repos/nikkomiu/numerals/releases/latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +91,7 @@ impl Checker {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct ApiRelease {
     tag_name: String,
     html_url: String,
@@ -101,11 +104,19 @@ struct ApiRelease {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct ApiAsset {
     name: String,
     browser_download_url: String,
 }
 
+/// The browser always loads the newest version, so there is nothing to check.
+#[cfg(target_arch = "wasm32")]
+fn fetch_latest() -> Result<Release, String> {
+    Err("The browser always runs the newest version.".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch_latest() -> Result<Release, String> {
     let agent = numerals_hooktheory::http::agent(Some(Duration::from_secs(15)));
     let mut res = agent
@@ -128,12 +139,16 @@ fn fetch_latest() -> Result<Release, String> {
     parse_release(&body)
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn parse_release(json: &str) -> Result<Release, String> {
     let r: ApiRelease =
         serde_json::from_str(json).map_err(|e| format!("Unexpected answer from GitHub: {e}"))?;
     let version = r.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
     if parse_version(&version).is_none() {
-        return Err(format!("Can't read the release version \"{}\".", r.tag_name));
+        return Err(format!(
+            "Can't read the release version \"{}\".",
+            r.tag_name
+        ));
     }
     let _ = r.prerelease; // /releases/latest never returns one.
     let download = pick_asset(&r.assets).map(|a| a.browser_download_url.clone());
@@ -146,6 +161,7 @@ fn parse_release(json: &str) -> Result<Release, String> {
 }
 
 /// The installer for this platform, by the names the release workflow gives them.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn pick_asset(assets: &[ApiAsset]) -> Option<&ApiAsset> {
     let wants: &[&str] = if cfg!(target_os = "android") {
         &[".apk"]

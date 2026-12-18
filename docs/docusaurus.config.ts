@@ -62,6 +62,7 @@ const config: Config = {
       items: [
         {type: 'docSidebar', sidebarId: 'guide', position: 'left', label: 'Guide'},
         {to: '/docs/reference/keyboard', label: 'Shortcuts', position: 'left'},
+        {href: 'pathname:///app/', label: 'Web app', position: 'right'},
         {
           href: 'https://github.com/nikkomiu/numerals/releases',
           label: 'Download',
@@ -89,6 +90,7 @@ const config: Config = {
           title: 'Project',
           items: [
             {label: 'GitHub', href: 'https://github.com/nikkomiu/numerals'},
+            {label: 'Web app', href: 'pathname:///app/'},
             {label: 'Releases', href: 'https://github.com/nikkomiu/numerals/releases'},
             {label: 'Issues', href: 'https://github.com/nikkomiu/numerals/issues'},
           ],

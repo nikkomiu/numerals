@@ -7,6 +7,8 @@ name: Release
 # Each platform gets a zip of the plugin and app plus installers: a .dmg holding a .pkg (macOS),
 # a setup .exe (Windows), and a .deb, a .tar.gz with install.sh, and an AppImage (Linux).
 #
+# The browser version (a zip of static files) is built too, and also goes on the docs site.
+#
 # The Android app (64-bit ARM APK) is built too. It is signed with a throwaway debug key unless
 # these secrets exist: ANDROID_KEYSTORE (base64 .jks/.keystore), ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.
@@ -259,9 +261,50 @@ jobs:
           path: Numerals-*.apk
           if-no-files-found: error
 
+  web:
+    name: Build (web)
+    needs: check-version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Find the wasm-bindgen version
+        id: wbg
+        # The tool must match the wasm-bindgen crate in Cargo.lock.
+        run: |
+          v="$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, "", $0); print; exit}' Cargo.lock)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Cache wasm-bindgen
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-${{ steps.wbg.outputs.version }}
+      - name: Install wasm-bindgen
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}" --locked
+      - name: Build
+        run: packaging/web/build.sh
+      - name: Zip
+        env:
+          NAME: Numerals-${{ needs.check-version.outputs.version }}-web
+        run: |
+          mkdir -p "dist/$NAME"
+          cp -R packaging/web/dist/. "dist/$NAME/"
+          cp packaging/web/README.txt LICENSE "dist/$NAME/"
+          (cd dist && zip -r "$NAME.zip" "$NAME")
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Numerals-web
+          path: dist/*.zip
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: [check-version, build, android]
+    needs: [check-version, build, android, web]
     runs-on: ubuntu-22.04
     permissions:
       contents: write

@@ -2,7 +2,7 @@
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};
-use numerals::android::Engine;
+use numerals::embedded::Engine;
 
 /// The biggest block the engine is prepared for. A device that asks for more is fed in pieces.
 const MAX_BLOCK: usize = 4096;

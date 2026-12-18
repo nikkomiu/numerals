@@ -5,8 +5,10 @@
 use std::sync::{Arc, Mutex};
 
 /// The service name the entry is filed under.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const SERVICE: &str = "io.github.nikkomiu.numerals.hooktheory";
 /// The one entry; its secret holds the username and the password.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const ACCOUNT: &str = "account";
 
 /// Somewhere to keep one username and password.
@@ -20,6 +22,7 @@ pub trait CredentialStore: Send + 'static {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemStore;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SystemStore {
     fn entry() -> Result<keyring::Entry, String> {
         keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| e.to_string())
@@ -27,15 +30,18 @@ impl SystemStore {
 }
 
 /// The secret is the username, a newline, then the password (usernames have no newlines).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn pack(username: &str, password: &str) -> String {
     format!("{username}\n{password}")
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn unpack(secret: &str) -> Option<(String, String)> {
     let (u, p) = secret.split_once('\n')?;
     (!u.is_empty() && !p.is_empty()).then(|| (u.to_string(), p.to_string()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl CredentialStore for SystemStore {
     fn load(&self) -> Result<Option<(String, String)>, String> {
         match Self::entry()?.get_password() {
@@ -56,6 +62,22 @@ impl CredentialStore for SystemStore {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
+    }
+}
+
+/// The browser has no secure store to keep a password in, so nothing is remembered.
+#[cfg(target_arch = "wasm32")]
+impl CredentialStore for SystemStore {
+    fn load(&self) -> Result<Option<(String, String)>, String> {
+        Ok(None)
+    }
+
+    fn save(&self, _username: &str, _password: &str) -> Result<(), String> {
+        Err("The browser has no secure store to keep a password in.".into())
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        Ok(())
     }
 }
 

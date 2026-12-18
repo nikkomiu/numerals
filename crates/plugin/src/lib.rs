@@ -14,11 +14,12 @@ use numerals_sequencer::{
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-#[cfg(target_os = "android")]
-pub mod android;
 pub mod app;
 mod editor;
+#[cfg(embedded)]
+pub mod embedded;
 pub mod fonts;
+mod fsio;
 pub mod host;
 pub mod library;
 pub mod look;
@@ -403,7 +404,7 @@ impl Numerals {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 impl Plugin for Numerals {
     const NAME: &'static str = "Numerals";
     const VENDOR: &'static str = "Numerals contributors";
@@ -508,7 +509,7 @@ impl Plugin for Numerals {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 fn send_note<P: Plugin>(context: &mut impl ProcessContext<P>, e: &NoteOut) {
     use nice_plug::midi::{Channel, Key, VoiceID};
     let voice_id = VoiceID::ID(e.note_id);
@@ -535,7 +536,7 @@ fn send_note<P: Plugin>(context: &mut impl ProcessContext<P>, e: &NoteOut) {
     let _ = context.try_send_event(event);
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 impl ClapPlugin for Numerals {
     const CLAP_ID: &'static str = "io.github.nikkomiu.numerals";
     const CLAP_DESCRIPTION: Option<&'static str> =
@@ -550,5 +551,5 @@ impl ClapPlugin for Numerals {
     ];
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 nice_export_clap!(Numerals);

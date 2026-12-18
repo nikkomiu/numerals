@@ -36,9 +36,9 @@ use crate::prefs::UiPrefs;
 use crate::shared::{AuditionMsg, Shared};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 use nice_plug::prelude::ResizeHint;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 use nice_plug_egui::{
     EguiEditor, EguiNiceSettings, Frame, KeyCapture, NiceEguiApp, create_egui_editor,
 };
@@ -47,24 +47,24 @@ use numerals_theory::{Chord, Key, voice};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg_attr(embedded, allow(dead_code))]
 const DEFAULT_SIZE: LogicalSize<f32> = LogicalSize::new(1180.0, 800.0);
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg_attr(embedded, allow(dead_code))]
 const MIN_SIZE: LogicalSize<f32> = LogicalSize::new(780.0, 500.0);
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 pub fn default_state() -> Arc<EditorState> {
     EditorState::from_size(DEFAULT_SIZE, 1.0)
 }
 
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 pub fn default_state() -> Arc<EditorState> {
     Arc::default()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 pub fn create(
     state: Arc<EditorState>,
     repaint: RepaintNotifier,
@@ -80,7 +80,7 @@ pub fn create(
 }
 
 /// The app's background colour, for whatever a host draws around the editor.
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 pub(crate) fn background() -> egui::Color32 {
     theme::bg()
 }
@@ -643,20 +643,20 @@ impl NumeralsEditor {
 }
 
 /// What the desktop window passes to each frame; Android has none.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 type Native = Frame;
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 type Native = ();
 
 /// The window the system menu and the window frame attach to. Android has no such window, and
 /// is built without the `standalone` feature, which makes any value do.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 macro_rules! native_window {
     ($frame:expr) => {
         $frame.baseview_window()
     };
 }
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 macro_rules! native_window {
     ($frame:expr) => {{
         let _ = &$frame;
@@ -665,7 +665,7 @@ macro_rules! native_window {
 }
 
 /// Hand the Space key to the host while the song is linked to its transport.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 fn set_key_capture(frame: &mut Frame, linked: bool) {
     frame.set_key_capture(if linked {
         KeyCapture::IgnoreKeys(vec![nice_plug_egui::Key::Character(" ".into())])
@@ -674,10 +674,10 @@ fn set_key_capture(frame: &mut Frame, linked: bool) {
     });
 }
 
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 fn set_key_capture(_frame: &mut (), _linked: bool) {}
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 impl NiceEguiApp for NumeralsEditor {
     fn build(
         &mut self,
@@ -700,7 +700,7 @@ impl NiceEguiApp for NumeralsEditor {
 
 impl NumeralsEditor {
     /// Tell the editor how to ask for another frame. The desktop window does this in `create`.
-    #[cfg(target_os = "android")]
+    #[cfg(embedded)]
     pub(crate) fn attach(&mut self, repaint: RepaintNotifier) {
         self.repaint = Some(repaint);
     }
@@ -728,7 +728,7 @@ impl NumeralsEditor {
             self.saved_song = self
                 .file_path
                 .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|p| crate::fsio::read_to_string(p).ok())
                 .and_then(|t| numerals_model::from_json(&t).ok());
         }
         self.gui = Some(nice_gui_ctx);

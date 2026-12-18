@@ -1,0 +1,27 @@
+[package]
+name = "numerals-web"
+description = "Numerals in the browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# Compiled to WebAssembly and bound to the page with wasm-bindgen. Build with `cargo xtask web`
+# or `packaging/web/build.sh`.
+crate-type = ["cdylib", "rlib"]
+
+# Everything is wasm-only, so the rest of the workspace builds this crate as an empty library.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+numerals = { path = "../plugin" }
+egui = "0.37"
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
+cpal = { version = "0.18", features = ["wasm-bindgen"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Element"] }
+log = "0.4"
+console_error_panic_hook = "0.1"

@@ -1,12 +1,27 @@
 name: Docs
 
-# Build the documentation site on every change to it, and publish it to GitHub Pages from main.
+# Build the documentation site and the browser version of the app (served from /app/ on the same
+# site), and publish them to GitHub Pages from main.
 on:
   push:
     branches: [main]
-    paths: ["docs/**", ".github/workflows/pages.yml"]
+    paths:
+      - "docs/**"
+      - "crates/**"
+      - "packaging/web/**"
+      - "vendor/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/pages.yml"
   pull_request:
-    paths: ["docs/**", ".github/workflows/pages.yml"]
+    paths:
+      - "docs/**"
+      - "crates/**"
+      - "packaging/web/**"
+      - "vendor/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -17,8 +32,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  web:
+    name: Build web app
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Find the wasm-bindgen version
+        id: wbg
+        # The tool must match the wasm-bindgen crate in Cargo.lock.
+        run: |
+          v="$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, "", $0); print; exit}' Cargo.lock)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Cache wasm-bindgen
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-${{ steps.wbg.outputs.version }}
+      - name: Install wasm-bindgen
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}" --locked
+      - name: Build
+        run: packaging/web/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-app
+          path: packaging/web/dist
+
   build:
     name: Build docs
+    needs: web
     runs-on: ubuntu-22.04
     defaults:
       run:
@@ -28,6 +75,11 @@ jobs:
         with:
           # Screenshots are stored with Git LFS.
           lfs: true
+      - name: Add the web app at /app/
+        uses: actions/download-artifact@v4
+        with:
+          name: web-app
+          path: docs/static/app
       - uses: actions/setup-node@v5
         with:
           node-version: 22

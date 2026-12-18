@@ -21,6 +21,7 @@ pub fn after_frame(job: impl FnOnce() + Send + 'static) {
 /// panels must be shown from the main thread, it runs there after the frame; elsewhere it runs on
 /// a thread of its own. Returns false if it could not be started, in which case `job` was
 /// dropped without running.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn dialog(job: impl FnOnce() + Send + 'static) -> bool {
     #[cfg(target_os = "macos")]
     {

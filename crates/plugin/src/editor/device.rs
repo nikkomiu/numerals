@@ -7,13 +7,14 @@
 //! Programmer's Reference Guide" v2). All of that is in the profile except the screen text.
 
 use crate::midi_profile::{Message, Profile, Screen, pick};
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 use no_midi::{MidiInputConnection, MidiOutputConnection};
 
-/// Android has no MIDI backend here (midir has none): a controller is never found.
-#[cfg(target_os = "android")]
+/// Android and the browser have no MIDI backend here (midir has none): a controller is never
+/// found.
+#[cfg(embedded)]
 mod no_midi {
     pub struct MidiInputConnection<T>(std::marker::PhantomData<T>);
     pub struct MidiOutputConnection;
@@ -25,10 +26,11 @@ mod no_midi {
 }
 use crate::host::RepaintNotifier;
 use std::collections::HashMap;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 use std::sync::mpsc::channel;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 const SCAN_EVERY: Duration = Duration::from_secs(2);
 
@@ -127,12 +129,12 @@ impl Device {
         }
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(embedded)]
     fn scan(&mut self) {
         self.last_scan = Some(Instant::now());
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(embedded))]
     fn scan(&mut self) {
         self.last_scan = Some(Instant::now());
         if let Ok(input) = MidiInput::new("Numerals scan") {
@@ -280,7 +282,7 @@ impl Drop for Device {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 fn connect(
     _profile: &Profile,
     _port: Option<&str>,
@@ -289,7 +291,7 @@ fn connect(
     None
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 fn connect(
     profile: &Profile,
     port: Option<&str>,

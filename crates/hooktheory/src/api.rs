@@ -4,8 +4,9 @@
 use numerals_theory::Mode;
 use serde::Deserialize;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use thiserror::Error;
+use web_time::Instant;
 
 pub const BASE_URL: &str = "https://api.hooktheory.com/v1/";
 const RATE_LIMIT: usize = 10;

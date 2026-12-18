@@ -10,7 +10,7 @@ mod audio;
 mod bridge;
 
 use android_activity::AndroidApp;
-use numerals::android::{Screen, create};
+use numerals::embedded::{Screen, create};
 
 /// The app's entry point: `NativeActivity` calls it on its own thread.
 #[unsafe(no_mangle)]

@@ -12,6 +12,7 @@
 pub mod api;
 pub mod chords;
 pub mod credentials;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod http;
 pub mod service;
 

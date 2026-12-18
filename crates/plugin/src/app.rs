@@ -256,14 +256,48 @@ pub fn relaunch(replaced: &[&str]) -> std::io::Result<()> {
     std::process::exit(0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn read_session() -> Option<String> {
+    std::fs::read_to_string(session_path()).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_session() -> Option<String> {
+    web_store::get(SESSION_KEY)
+}
+
+/// The browser keeps the settings and the autosaved song in its local storage, under these
+/// keys, in place of files.
+#[cfg(target_arch = "wasm32")]
+const SETTINGS_KEY: &str = "numerals.settings";
+#[cfg(target_arch = "wasm32")]
+const SESSION_KEY: &str = "numerals.session";
+
+#[cfg(target_arch = "wasm32")]
+mod web_store {
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+
+    pub fn get(key: &str) -> Option<String> {
+        storage()?.get_item(key).ok()?
+    }
+
+    pub fn set(key: &str, value: &str) {
+        if let Some(s) = storage() {
+            let _ = s.set_item(key, value);
+        }
+    }
+}
+
 /// Load the autosaved song and the saved layout into a fresh standalone instance.
 pub fn restore_session(shared: &crate::shared::Shared) {
     if let Some(l) = launch() {
         shared.prefs.set(l.settings.prefs.clone());
     }
-    let song = std::fs::read_to_string(session_path())
-        .ok()
-        .and_then(|t| numerals_model::from_json(&t).ok());
+    #[cfg(target_arch = "wasm32")]
+    shared.prefs.set(saved_prefs());
+    let song = read_session().and_then(|t| numerals_model::from_json(&t).ok());
     let mut song = song.unwrap_or_default();
     // There is no host to link to.
     song.linked = false;
@@ -301,18 +335,45 @@ pub fn save_prefs_only(prefs: &UiPrefs) -> std::io::Result<()> {
 /// The preferences saved in the settings file, which the standalone app and the plugin share.
 /// A new plugin instance starts from these; a project that saved its own keeps them.
 pub fn saved_prefs() -> UiPrefs {
+    #[cfg(target_arch = "wasm32")]
+    return web_store::get(SETTINGS_KEY)
+        .and_then(|t| serde_json::from_str::<Settings>(&t).ok())
+        .unwrap_or_default()
+        .prefs;
+    #[cfg(not(target_arch = "wasm32"))]
     Settings::load_from(&settings_path()).prefs
 }
 
 enum SaveJob {
     Session(String),
-    Prefs(Box<UiPrefs>, Option<PathBuf>),
+    Prefs(
+        Box<UiPrefs>,
+        #[cfg_attr(target_arch = "wasm32", allow(dead_code))] Option<PathBuf>,
+    ),
     /// Preferences from the plugin, which has no last file to keep.
     PluginPrefs(Box<UiPrefs>),
 }
 
 /// Queue a save on a background thread, which writes the latest of each kind a moment later.
 /// Saves never wait on the window's next frame, so nothing is lost if the app is killed.
+#[cfg(target_arch = "wasm32")]
+fn queue(job: SaveJob) {
+    // No threads in the browser, and local storage is quick: save at once.
+    match job {
+        SaveJob::Session(s) => web_store::set(SESSION_KEY, &s),
+        SaveJob::Prefs(p, _) | SaveJob::PluginPrefs(p) => {
+            let settings = Settings {
+                prefs: *p,
+                ..Default::default()
+            };
+            if let Ok(text) = serde_json::to_string(&settings) {
+                web_store::set(SETTINGS_KEY, &text);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn queue(job: SaveJob) {
     use std::sync::Mutex;
     use std::sync::mpsc::{Sender, channel};

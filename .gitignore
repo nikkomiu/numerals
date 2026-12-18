@@ -7,3 +7,5 @@ docs/build/
 docs/.docusaurus/
 docs/.cache-loader/
 packaging/android/build/
+packaging/web/dist/
+docs/static/app/

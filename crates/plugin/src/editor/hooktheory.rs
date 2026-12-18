@@ -11,7 +11,8 @@ use numerals_hooktheory::{Node, Reply, Request, Service, SongRef, chord_id, node
 use numerals_model::{Content, Song};
 use numerals_theory::{Chord, Key, Mode, label};
 use std::hash::{Hash, Hasher};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Most chords of the song sent as context for the next-chord query.
 const CONTEXT_CHORDS: usize = 4;

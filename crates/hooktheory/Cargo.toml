@@ -9,10 +9,16 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# `Instant` that also works in the browser, where std's panics.
+web-time = "1"
 numerals-theory.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+# Native HTTPS. The browser build has no TLS stack of its own (and `ring` needs a C compiler
+# that targets wasm), so it goes without.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 

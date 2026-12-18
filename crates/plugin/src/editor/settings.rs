@@ -101,6 +101,16 @@ impl NumeralsEditor {
     }
 
     fn panes(&self) -> &'static [Pane] {
+        // The browser has no MIDI, account service, sound-pack downloads, audio devices or
+        // installer to update.
+        if cfg!(target_arch = "wasm32") {
+            return &[
+                Pane::Interface,
+                Pane::Theme,
+                Pane::Progressions,
+                Pane::Shortcuts,
+            ];
+        }
         if self.standalone {
             &[
                 Pane::Interface,

@@ -3,13 +3,13 @@
 //! On the desktop the window is nice-plug-egui's (baseview). Android has no baseview: its app
 //! crate draws the editor itself and supplies these two types.
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(embedded))]
 pub use nice_plug_egui::{EguiEditorState as EditorState, RepaintNotifier};
 
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 pub use android::{EditorState, RepaintNotifier};
 
-#[cfg(target_os = "android")]
+#[cfg(embedded)]
 mod android {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};

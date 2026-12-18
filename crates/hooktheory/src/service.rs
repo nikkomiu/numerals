@@ -3,6 +3,7 @@
 
 use crate::api::{Api, ApiError, Node, SongRef, Transport};
 use crate::credentials::{CredentialStore, SystemStore};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::http::UreqTransport;
 use numerals_theory::Mode;
 use std::fmt;
@@ -79,6 +80,25 @@ pub enum Reply {
     Error(ApiError),
 }
 
+/// The browser build has no worker thread and no way to reach the API (it sends no CORS
+/// headers), so the service is never started there; this only gives `spawn` a transport.
+#[cfg(target_arch = "wasm32")]
+struct Offline;
+
+#[cfg(target_arch = "wasm32")]
+impl Transport for Offline {
+    fn get(&mut self, _url: &str, _bearer: &str) -> Result<crate::api::HttpResponse, ApiError> {
+        Err(ApiError::Network(
+            "Hooktheory is not available in the browser.".into(),
+        ))
+    }
+    fn post_json(&mut self, _url: &str, _body: &str) -> Result<crate::api::HttpResponse, ApiError> {
+        Err(ApiError::Network(
+            "Hooktheory is not available in the browser.".into(),
+        ))
+    }
+}
+
 /// Handle to the worker thread. Dropping it stops the worker.
 pub struct Service {
     tx: Option<Sender<Request>>,
@@ -89,7 +109,10 @@ pub struct Service {
 impl Service {
     /// Start a worker that talks to the real API and the system's secure store.
     pub fn spawn() -> Self {
-        Self::spawn_with(UreqTransport::new, SystemStore)
+        #[cfg(not(target_arch = "wasm32"))]
+        return Self::spawn_with(UreqTransport::new, SystemStore);
+        #[cfg(target_arch = "wasm32")]
+        return Self::spawn_with(|| Offline, SystemStore);
     }
 
     /// Start a worker with a custom transport and credential store. The transport is created
@@ -212,7 +235,8 @@ mod tests {
     use super::*;
     use crate::api::HttpResponse;
     use crate::credentials::MemoryStore;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     struct Canned;
     impl Transport for Canned {

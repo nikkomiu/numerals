@@ -161,7 +161,7 @@ impl PackPlayer {
     }
 
     /// Silence everything at once.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
+    #[cfg_attr(embedded, allow(dead_code))]
     pub fn reset(&mut self) {
         if let Some(s) = self.synth.as_mut() {
             s.note_off_all(true);

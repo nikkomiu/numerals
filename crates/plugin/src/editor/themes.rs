@@ -6,7 +6,8 @@ use super::widgets;
 use crate::look::{self, Rgb, SavedThemes, Theme};
 use egui::color_picker::{Alpha, color_edit_button_srgba};
 use egui::{CornerRadius, RichText, Stroke};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// What the header card is asking for, beyond its buttons.
 #[derive(Default, Clone, Copy, PartialEq)]

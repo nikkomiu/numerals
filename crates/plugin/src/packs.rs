@@ -8,6 +8,7 @@ use crate::shared::Shared;
 use crate::soundfont::make_synth;
 use parking_lot::Mutex;
 use rustysynth::SoundFont;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -172,6 +173,12 @@ fn part_path(pack: &KnownPack) -> PathBuf {
     packs_dir().join(format!("{}.sf2.part", pack.id))
 }
 
+#[cfg(target_arch = "wasm32")]
+fn fetch(_pack: &KnownPack, _d: &Download) -> Result<(), String> {
+    Err("Sound packs can't be downloaded in the browser.".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch(pack: &KnownPack, d: &Download) -> Result<(), String> {
     let dir = packs_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;

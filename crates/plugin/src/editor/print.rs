@@ -156,7 +156,7 @@ impl NumeralsEditor {
     }
 
     fn write_score_file(&mut self, path: &std::path::Path, bytes: &[u8], what: &str) {
-        match std::fs::write(path, bytes) {
+        match crate::fsio::write(path, bytes) {
             Ok(()) => self.say(format!("{what} saved to {}", path.display())),
             Err(e) => self.say(format!("Could not save {}: {e}", path.display())),
         }
@@ -176,7 +176,19 @@ impl NumeralsEditor {
                 }
             })
             .collect();
+        // The browser has no PDF viewer to open: the PDF downloads and is printed from there.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let path = std::path::PathBuf::from(format!("{safe}.pdf"));
+            match crate::fsio::write(&path, &bytes) {
+                Ok(()) => self.say("PDF downloaded: open it to print."),
+                Err(e) => self.say(format!("Could not save the PDF: {e}")),
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         let path = std::env::temp_dir().join(format!("{safe}.pdf"));
+        #[cfg(not(target_arch = "wasm32"))]
         match std::fs::write(&path, bytes).and_then(|_| open_in_viewer(&path)) {
             Ok(()) => self.say("Opened in your PDF viewer: print from there."),
             Err(e) => self.say(format!("Could not open the PDF: {e}")),

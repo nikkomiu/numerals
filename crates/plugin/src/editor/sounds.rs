@@ -8,7 +8,8 @@ use crate::packs::{self, Download, GM_FAMILIES, GM_NAMES, PackInfo, PackLoader, 
 use egui::RichText;
 use numerals_model::{Lane, Sound};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// The editor's sound-pack state.
 #[derive(Default)]

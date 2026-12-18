@@ -7,7 +7,8 @@ use super::widgets;
 use crate::prefs::UiPrefs;
 use crate::update::{self, Checker, State};
 use egui::RichText;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 #[derive(Default)]
 pub struct UpdatesUi {
@@ -65,7 +66,11 @@ pub fn updates_pane(ui: &mut egui::Ui, prefs: &mut UiPrefs, u: &mut UpdatesUi, s
                     });
                 }
                 State::UpToDate(rel) => {
-                    ui.label(RichText::new("Numerals is up to date.").strong().color(text()));
+                    ui.label(
+                        RichText::new("Numerals is up to date.")
+                            .strong()
+                            .color(text()),
+                    );
                     ui.label(
                         RichText::new(format!("The latest release is {}.", rel.version))
                             .small()
@@ -127,8 +132,12 @@ pub fn updates_pane(ui: &mut egui::Ui, prefs: &mut UiPrefs, u: &mut UpdatesUi, s
     });
     if standalone {
         ui.add_space(14.0);
-        widgets::switch(ui, &mut prefs.check_updates, "Check for updates at start-up")
-            .on_hover_text("Asks GitHub for the latest release when the app opens.");
+        widgets::switch(
+            ui,
+            &mut prefs.check_updates,
+            "Check for updates at start-up",
+        )
+        .on_hover_text("Asks GitHub for the latest release when the app opens.");
     }
     ui.add_space(6.0);
     ui.label(
