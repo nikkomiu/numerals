@@ -32,6 +32,23 @@
         <integer>1</integer>
         <integer>2</integer>
     </array>
+    <!-- The scene life cycle: without it, an app built with the iOS 27 SDK does not launch.
+         One scene, and no delegate: winit attaches its window to it. -->
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
+        <dict>
+            <key>UIWindowSceneSessionRoleApplication</key>
+            <array>
+                <dict>
+                    <key>UISceneConfigurationName</key>
+                    <string>Default Configuration</string>
+                </dict>
+            </array>
+        </dict>
+    </dict>
     <!-- Without a launch screen the app is letterboxed. -->
     <key>UILaunchScreen</key>
     <dict/>

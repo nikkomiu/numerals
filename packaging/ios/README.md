@@ -24,5 +24,11 @@ Differences from the desktop app:
 distribution identity and provisioning profile. Release tags upload that build to TestFlight;
 see [SIGNING.md](../SIGNING.md).
 
+The app uses the UIKit scene life cycle (`UIApplicationSceneManifest` in `Info.plist`): built
+with the iOS 27 SDK, it would not launch without it. winit 0.30 has no scene support, so
+`vendor/winit` is a patched copy that attaches its window to the scene (search "Numerals patch").
+Drop it once a winit release does this. CI builds with Xcode 27 and launches the app in the
+Simulator.
+
 `vendor/egui-wgpu` is a patched copy: without it, the iOS drawing surface is sized to the safe
 area and stretched over the screen. When upgrading egui, check whether the patch is still needed.
