@@ -131,8 +131,24 @@ jobs:
       - name: Validate
         run: clap-validator validate target/bundled/Numerals.clap
 
+  ios:
+    name: iOS
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The app icon is stored in Git LFS.
+          lfs: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      # Unsigned: only release tags get the Apple certificates.
+      - name: Build for a device
+        run: packaging/ios/build.sh --device
+
   android:
-    name: Build the Android app
+    name: Android
     runs-on: ubuntu-22.04
     # Only main gets the main signing key; pull requests and other branches use the debug key.
     environment: ${{ github.ref == 'refs/heads/main' && 'android-main' || '' }}
