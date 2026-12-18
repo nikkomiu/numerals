@@ -65,8 +65,8 @@ one:
 - **Other banks**: extra sounds the pack has beyond General MIDI, such as drum kits and
   variations.
 
-The lanes start on Acoustic Grand Piano (chords), Electric Bass (finger) (bass) and Flute
-(melody). Each lane's instrument is saved with the song. Picking one turns the lane's
+The lanes start on Acoustic Grand Piano (chords and the on-screen piano), Electric Bass
+(finger) (bass) and Flute (melody). Each lane's instrument is saved with the song. Picking one turns the lane's
 **Sound** on, so you hear it straight away. If no pack is in use, the instrument shows
 "(no pack)" and the lane plays the built-in synth.
 

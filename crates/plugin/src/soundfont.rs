@@ -1,7 +1,7 @@
 //! Playing lanes through a SoundFont (sound pack) on the audio thread.
 //!
-//! One [`rustysynth::Synthesizer`] plays all three lanes, each on its own MIDI channel (0, 1
-//! and 2) with its own program. The editor builds the synthesizer (which allocates) and hands it
+//! One [`rustysynth::Synthesizer`] plays all four lanes, each on its own MIDI channel (0 to 3)
+//! with its own program. The editor builds the synthesizer (which allocates) and hands it
 //! over in a [`SoundSlot`]; the audio thread takes it with `try_lock` and leaves the old one in
 //! the slot for the editor to drop, so nothing is allocated or freed while rendering.
 
@@ -246,12 +246,16 @@ mod tests {
                 bank: 0,
                 program: 73,
             },
+            Sound::Program {
+                bank: 0,
+                program: 0,
+            },
         ];
         let frames = 512 * 47; // half a second
         let mut left = vec![0.0f32; frames];
         let mut right = vec![0.0f32; frames];
 
-        // Each lane alone, then all three: what the audio thread does, block by block.
+        // Each lane alone, then all four: what the audio thread does, block by block.
         let mut level = |lane: Option<usize>, left: &mut [f32], right: &mut [f32]| {
             left.fill(0.0);
             right.fill(0.0);
@@ -260,14 +264,14 @@ mod tests {
                 p.sync(sounds, [1.0; LANES], [0.0; LANES]);
                 for l in 0..LANES {
                     if lane.is_none_or(|x| x == l) {
-                        p.note_on(l, [60, 40, 72][l], 0.8);
+                        p.note_on(l, [60, 40, 72, 64][l], 0.8);
                     }
                 }
                 for b in 0..frames / 512 {
                     p.render(left, right, b * 512, (b + 1) * 512, 1.0);
                 }
                 for l in 0..LANES {
-                    p.note_off(l, [60, 40, 72][l]);
+                    p.note_off(l, [60, 40, 72, 64][l]);
                 }
                 p.reset();
                 for b in 0..frames / 512 {
@@ -277,7 +281,7 @@ mod tests {
             (rms(left), allocs)
         };
         let mut out = Vec::new();
-        for lane in [Some(0), Some(1), Some(2), None] {
+        for lane in [Some(0), Some(1), Some(2), Some(3), None] {
             let (r, allocs) = level(lane, &mut left, &mut right);
             eprintln!("lane {lane:?}: rms {r:.4}, allocations while playing: {allocs}");
             out.push((r, allocs));

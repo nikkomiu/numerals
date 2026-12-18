@@ -976,6 +976,9 @@ impl NumeralsEditor {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for lane in Lane::ALL {
             let cfg = *song.lane(lane);
+            // The on-screen piano, when it plays through another lane, has no settings here.
+            let routed = lane == Lane::Piano && song.piano_route.is_some();
+            let mut route = song.piano_route;
             let (mut out, mut audio, mut ch) = (cfg.midi_out, cfg.audio_preview, cfg.channel);
             let mut sound = None;
             let mut picked = None;
@@ -1003,6 +1006,9 @@ impl NumeralsEditor {
                         ui.label(RichText::new(cfg.lane.name()).strong().color(text()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
+                            if routed {
+                                return;
+                            }
                             icon_toggle(
                                 ui,
                                 &mut audio,
@@ -1012,6 +1018,12 @@ impl NumeralsEditor {
                             icon_toggle(ui, &mut out, Icon::Midi, "Send this lane as MIDI");
                         });
                     });
+                    if lane == Lane::Piano {
+                        field_row(ui, "Route", |ui| piano_route_cell(ui, &mut route));
+                        if routed {
+                            return;
+                        }
+                    }
                     field_row(ui, "Channel", |ui| {
                         ui.add_sized(
                             [64.0, 22.0],
@@ -1027,6 +1039,10 @@ impl NumeralsEditor {
                             Lane::Chords => &self.params.chord_octave,
                             Lane::Bass => &self.params.bass_octave,
                             Lane::Melody => &self.params.melody_octave,
+                            Lane::Piano => {
+                                ui.label(RichText::new("As played").small().color(text_faint()));
+                                return;
+                            }
                         };
                         let mut o = octave.value();
                         let label = if o == 0 {
@@ -1066,7 +1082,7 @@ impl NumeralsEditor {
                             .on_hover_text("How hard chord and bass notes are played");
                             param_drag(&setter, p, &r, 1 + (v * 126.0).round() as i32);
                         }
-                        Lane::Bass => {
+                        Lane::Bass | Lane::Piano => {
                             ui.label(RichText::new("As chords").small().color(text_faint()));
                         }
                         Lane::Melody => {
@@ -1077,6 +1093,10 @@ impl NumeralsEditor {
                         field_row(ui, "Level", |ui| self.level_cell(ui, &cfg));
                     }
                 });
+            if route != song.piano_route && lane == Lane::Piano {
+                self.stop_audition();
+                self.edit(|song| song.piano_route = route);
+            }
             if let Some(c) = picked {
                 self.edit(|song| song.lane_mut(lane).color = c);
             }
@@ -1118,7 +1138,13 @@ impl NumeralsEditor {
         for lane in Lane::ALL {
             let cfg = *song.lane(lane);
             mixer_row(ui, lane_color(&cfg), lane.name(), |ui| {
-                self.level_cell(ui, &cfg)
+                match song.piano_route {
+                    Some(to) if lane == Lane::Piano => {
+                        let text = format!("Through {}", to.name());
+                        ui.label(RichText::new(text).small().color(text_faint()));
+                    }
+                    _ => self.level_cell(ui, &cfg),
+                }
             });
         }
         mixer_row(ui, primary(), "Output", |ui| {
@@ -1624,6 +1650,21 @@ fn field_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
         );
         add(ui);
     });
+}
+
+/// Where the on-screen piano plays: its own output, or one of the song's parts.
+fn piano_route_cell(ui: &mut egui::Ui, route: &mut Option<Lane>) {
+    let name = |r: Option<Lane>| r.map_or("Its own output", Lane::name);
+    egui::ComboBox::from_id_salt("piano_route")
+        .width(ui.available_width())
+        .selected_text(name(*route))
+        .show_ui(ui, |ui| {
+            for r in std::iter::once(None).chain(Lane::PARTS.map(Some)) {
+                ui.selectable_value(route, r, name(r));
+            }
+        })
+        .response
+        .on_hover_text("Which output the piano at the bottom of the window plays through");
 }
 
 /// A mixer row: a lane colour bar, a name and a slider.

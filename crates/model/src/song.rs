@@ -251,7 +251,11 @@ impl Section {
 }
 
 /// Number of output lanes.
-pub const LANES: usize = 3;
+pub const LANES: usize = 4;
+
+/// Number of lanes that play the song's own parts: chords, bass and melody. They come first in
+/// [`Lane::ALL`]; the piano after them only plays what you press.
+pub const PARTS: usize = 3;
 
 /// The output lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -259,16 +263,20 @@ pub enum Lane {
     Chords,
     Bass,
     Melody,
+    /// The on-screen piano. It has no part in the song.
+    Piano,
 }
 
 impl Lane {
-    pub const ALL: [Lane; LANES] = [Lane::Chords, Lane::Bass, Lane::Melody];
+    pub const ALL: [Lane; LANES] = [Lane::Chords, Lane::Bass, Lane::Melody, Lane::Piano];
+    pub const PARTS: [Lane; PARTS] = [Lane::Chords, Lane::Bass, Lane::Melody];
 
     pub const fn index(self) -> usize {
         match self {
             Lane::Chords => 0,
             Lane::Bass => 1,
             Lane::Melody => 2,
+            Lane::Piano => 3,
         }
     }
 
@@ -277,6 +285,7 @@ impl Lane {
             Lane::Chords => "Chords",
             Lane::Bass => "Bass",
             Lane::Melody => "Melody",
+            Lane::Piano => "Piano",
         }
     }
 }
@@ -310,11 +319,11 @@ pub enum Sound {
 }
 
 impl Lane {
-    /// The General MIDI instrument a lane starts with: piano for chords, fingered electric bass
-    /// for bass, and flute for the melody.
+    /// The General MIDI instrument a lane starts with: acoustic grand piano for chords and the
+    /// on-screen piano, fingered electric bass for bass, and flute for the melody.
     pub const fn default_sound(self) -> Sound {
         let program = match self {
-            Lane::Chords => 0,
+            Lane::Chords | Lane::Piano => 0,
             Lane::Bass => 33,
             Lane::Melody => 73,
         };
@@ -350,6 +359,14 @@ impl LaneConfig {
                 lane,
                 midi_out: true,
                 channel: 3,
+                audio_preview: true,
+                color: None,
+                sound: None,
+            },
+            Lane::Piano => LaneConfig {
+                lane,
+                midi_out: true,
+                channel: 4,
                 audio_preview: true,
                 color: None,
                 sound: None,
@@ -410,7 +427,14 @@ pub struct Song {
     pub unlinked_tempo_bpm: f32,
     /// Follow the host's tempo and transport.
     pub linked: bool,
-    pub lanes: [LaneConfig; LANES],
+    pub lanes: [LaneConfig; PARTS],
+    /// The on-screen piano's own output. Kept apart from `lanes`, so songs saved before it
+    /// (and builds from before it) still load.
+    #[serde(default = "default_piano")]
+    pub piano: LaneConfig,
+    /// The part whose output the on-screen piano plays through instead of its own.
+    #[serde(default)]
+    pub piano_route: Option<Lane>,
     /// Play notes from the plugin's MIDI input through the melody lane, so what you play is
     /// heard on the melody's track.
     #[serde(default = "yes")]
@@ -438,6 +462,8 @@ impl Default for Song {
                 LaneConfig::default_for(Lane::Bass),
                 LaneConfig::default_for(Lane::Melody),
             ],
+            piano: default_piano(),
+            piano_route: None,
             echo_input: true,
             next_section_id: 2,
             progressions: Vec::new(),
@@ -464,11 +490,22 @@ impl Song {
     }
 
     pub fn lane(&self, lane: Lane) -> &LaneConfig {
-        &self.lanes[lane.index()]
+        match lane {
+            Lane::Piano => &self.piano,
+            _ => &self.lanes[lane.index()],
+        }
     }
 
     pub fn lane_mut(&mut self, lane: Lane) -> &mut LaneConfig {
-        &mut self.lanes[lane.index()]
+        match lane {
+            Lane::Piano => &mut self.piano,
+            _ => &mut self.lanes[lane.index()],
+        }
+    }
+
+    /// The lane whose output the on-screen piano plays through.
+    pub fn piano_lane(&self) -> Lane {
+        self.piano_route.unwrap_or(Lane::Piano)
     }
 
     /// Add a section after the active one, copying its key and meter, and make it active.
@@ -544,15 +581,23 @@ impl Song {
             self.unlinked_tempo_bpm = 120.0;
         }
         self.unlinked_tempo_bpm = self.unlinked_tempo_bpm.clamp(MIN_TEMPO, MAX_TEMPO);
-        for (i, lane) in Lane::ALL.iter().enumerate() {
-            self.lanes[i].lane = *lane;
-            self.lanes[i].channel = self.lanes[i].channel.clamp(1, 16);
+        for lane in Lane::ALL {
+            let cfg = self.lane_mut(lane);
+            cfg.lane = lane;
+            cfg.channel = cfg.channel.clamp(1, 16);
+        }
+        if self.piano_route == Some(Lane::Piano) {
+            self.piano_route = None;
         }
     }
 }
 
 fn yes() -> bool {
     true
+}
+
+fn default_piano() -> LaneConfig {
+    LaneConfig::default_for(Lane::Piano)
 }
 
 /// Default section names: A, B, C, ... Z, then S27, S28, ...

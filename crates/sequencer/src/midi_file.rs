@@ -1,7 +1,7 @@
 //! Standard MIDI File export: format 1, one conductor track with tempo and time signature, and
 //! one track per lane (chords, bass, melody).
 
-use numerals_model::{Content, LANES, Lane, Song, TICKS_PER_QUARTER};
+use numerals_model::{Content, Lane, PARTS, Song, TICKS_PER_QUARTER};
 use numerals_theory::{melody_pitch, voice};
 
 /// Settings for an export.
@@ -39,7 +39,7 @@ pub fn export(song: &Song, sections: &[usize], opts: &ExportOptions) -> Vec<u8> 
     let usec_per_quarter = (60_000_000.0 / opts.tempo_bpm.clamp(1.0, 1000.0)).round() as u32;
     conductor.push((0, meta(0x51, &usec_per_quarter.to_be_bytes()[1..])));
 
-    let mut lane_events: [Vec<(u32, bool, u8, u8)>; LANES] = Default::default();
+    let mut lane_events: [Vec<(u32, bool, u8, u8)>; PARTS] = Default::default();
     let mut offset = 0u32;
     let mut last_meter = 0u8;
     for &i in sections {
@@ -91,13 +91,13 @@ pub fn export(song: &Song, sections: &[usize], opts: &ExportOptions) -> Vec<u8> 
     out.extend_from_slice(b"MThd");
     out.extend_from_slice(&6u32.to_be_bytes());
     out.extend_from_slice(&1u16.to_be_bytes());
-    out.extend_from_slice(&(1 + LANES as u16).to_be_bytes());
+    out.extend_from_slice(&(1 + PARTS as u16).to_be_bytes());
     out.extend_from_slice(&(tpq as u16).to_be_bytes());
 
     conductor.sort_by_key(|(t, _)| *t);
     write_track(&mut out, conductor, offset);
 
-    for lane in Lane::ALL {
+    for lane in Lane::PARTS {
         let cfg = song.lane(lane);
         let ch = cfg.channel.clamp(1, 16) - 1;
         let mut evs = std::mem::take(&mut lane_events[lane.index()]);

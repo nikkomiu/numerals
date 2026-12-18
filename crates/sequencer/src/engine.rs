@@ -21,6 +21,9 @@ pub enum Audition {
     Chord(Voicing),
     /// One melody note (MIDI key before the melody octave) on the melody lane.
     Note(i16),
+    /// A key of the on-screen piano, played as it is through the piano's output
+    /// ([`Snapshot::piano_lane`]).
+    Piano(u8),
 }
 
 const EPS: f64 = 1e-9;
@@ -74,7 +77,7 @@ pub struct BlockInfo {
     pub start_bars: u32,
     /// ...and this many host beats. Only used when following the host's transport.
     pub start_beats: u32,
-    /// Silence a lane (chords, bass, melody): its notes stop and none start.
+    /// Silence a lane (chords, bass, melody, piano): its notes stop and none start.
     pub muted: [bool; LANES],
 }
 
@@ -343,6 +346,13 @@ impl Sequencer {
                 }
                 Audition::Note(key) => {
                     self.start_melody_note(0, key, info.velocity, Source::Audition, &lanes, info)
+                }
+                Audition::Piano(key) => {
+                    let lane = snap.piano_lane;
+                    let cfg = lanes[lane.index()];
+                    if (cfg.midi_out || cfg.audio) && key <= 127 {
+                        self.note_on(0, lane, cfg, key, Source::Audition, info.velocity);
+                    }
                 }
             }
             self.audition_frames_left =

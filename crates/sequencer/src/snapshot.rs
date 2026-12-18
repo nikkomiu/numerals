@@ -60,6 +60,8 @@ pub struct Snapshot {
     /// Song tempo for unlinked play.
     pub tempo: f64,
     pub lanes: [LaneOut; LANES],
+    /// The lane the on-screen piano plays through.
+    pub piano_lane: Lane,
     /// Play the plugin's MIDI input through the melody lane.
     pub echo_input: bool,
 }
@@ -124,7 +126,8 @@ impl Snapshot {
             active: song.active_index(),
             linked: song.linked,
             tempo: song.unlinked_tempo_bpm as f64,
-            lanes: [lane(Lane::Chords), lane(Lane::Bass), lane(Lane::Melody)],
+            lanes: Lane::ALL.map(lane),
+            piano_lane: song.piano_lane(),
             echo_input: song.echo_input,
         }
     }

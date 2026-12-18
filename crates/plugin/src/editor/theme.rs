@@ -249,6 +249,7 @@ pub fn lane_color(cfg: &numerals_model::LaneConfig) -> Color32 {
         numerals_model::Lane::Chords => purple(3),
         numerals_model::Lane::Bass => degree_color(5),
         numerals_model::Lane::Melody => degree_color(2),
+        numerals_model::Lane::Piano => degree_color(4),
     }
 }
 

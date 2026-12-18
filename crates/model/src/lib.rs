@@ -11,7 +11,7 @@ pub mod theorytab;
 pub use history::History;
 pub use song::{
     BarBeat, ChordEvent, Content, CustomProgression, LANES, Lane, LaneConfig, MAX_BARS, MAX_STEP,
-    MAX_TEMPO, METERS, MIN_STEP, MIN_TEMPO, MelodyNote, PlayMode, Section, SectionId, Song,
+    MAX_TEMPO, METERS, MIN_STEP, MIN_TEMPO, MelodyNote, PARTS, PlayMode, Section, SectionId, Song,
     SongInfo, Sound, TICKS_PER_QUARTER,
 };
 pub use state::{SCHEMA_VERSION, StateError, from_json, to_json};
