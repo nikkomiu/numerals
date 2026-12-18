@@ -5,7 +5,7 @@ use crate::Numerals;
 use crate::editor::NumeralsEditor;
 use crate::host::{EditorState, RepaintNotifier};
 use nice_plug::context::gui::{GuiContext, GuiContextInner};
-use nice_plug::prelude::{ParamPtr, PluginApi, PluginState};
+use nice_plug::prelude::{ParamPtr, Params, PluginApi, PluginState};
 use numerals_sequencer::HostTransport;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -53,6 +53,13 @@ impl Engine {
     /// Call before the first block, and again if the rate changes.
     pub fn prepare(&mut self, sample_rate: f32, max_block: u32) {
         self.numerals.prepare(sample_rate, max_block);
+        // A plugin host sets every smoothed parameter to its value before the first block. Here
+        // there is no host, and a smoother that was never set reads 0.0, which would silence the
+        // preview volume and the lane levels (they multiply every voice).
+        for (_, param, _) in self.numerals.params.param_map() {
+            // SAFETY: the pointer comes from the parameters this engine owns.
+            unsafe { param._internal_update_smoother(sample_rate, true) };
+        }
         self.scratch.resize(max_block as usize * 2, 0.0);
     }
 
