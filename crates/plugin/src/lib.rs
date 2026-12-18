@@ -15,6 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 pub mod app;
+#[cfg(all(target_os = "macos", feature = "app-store"))]
+mod bookmarks;
 mod editor;
 #[cfg(embedded)]
 pub mod embedded;

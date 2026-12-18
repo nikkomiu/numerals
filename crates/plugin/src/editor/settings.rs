@@ -143,8 +143,7 @@ impl NumeralsEditor {
             self.save_dialog(super::files::FileAction::ExportTheme, name, "Theme", "json");
         }
         let mut panes = self.panes().to_vec();
-        // The App Store delivers updates, and does not allow an app to point elsewhere for them.
-        if cfg!(target_os = "ios") {
+        if crate::update::FROM_STORE {
             panes.retain(|p| *p != Pane::Updates);
         }
         let Some(dlg) = &mut self.settings else {

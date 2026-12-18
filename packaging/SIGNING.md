@@ -83,7 +83,34 @@ for name in IOS_CERTIFICATE_PASSWORD APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID;
 done
 ```
 
-## 6. Release
+## Mac App Store (TestFlight for macOS)
+
+The release workflow also uploads a sandboxed build of the standalone app, under the same bundle
+ID as iOS. The CLAP plugin is not in it: the store does not allow an app to install one.
+
+1. In App Store Connect, open the app and add the **macOS** platform to it.
+2. Create a **Mac Installer Distribution** certificate as in section 2, and export it as
+   `mac-installer.p12`. The Apple Distribution certificate from iOS is used for the app itself.
+3. Create a **Mac App Store Connect** provisioning profile for `io.github.nikkomiu.numerals` with
+   the Apple Distribution certificate, and download it.
+4. Add the secrets, to the same environment as iOS (the API key is shared):
+
+```bash
+base64 -i mac-installer.p12 | gh secret set MAC_INSTALLER_P12 --env ios-release
+```
+
+```bash
+gh secret set MAC_INSTALLER_PASSWORD --env ios-release
+```
+
+```bash
+base64 -i Numerals_Mac.provisionprofile | gh secret set MAC_PROVISIONING_PROFILE --env ios-release
+```
+
+`packaging/macos/build-appstore.sh` with no identities makes an ad-hoc signed, sandboxed app to
+try locally.
+
+## Release
 
 Push a tag as usual. A pre-release tag such as `v0.2.0-beta.1` is a good first test. After the
 upload, App Store Connect processes the build for a while, then shows it under *TestFlight*. It

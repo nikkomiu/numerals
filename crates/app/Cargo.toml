@@ -13,6 +13,10 @@ publish = false
 name = "numerals"
 path = "src/main.rs"
 
+[features]
+# The build for the Mac App Store.
+app-store = ["numerals/app-store"]
+
 [dependencies]
 numerals = { path = "../plugin", features = ["standalone"] }
 

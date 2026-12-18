@@ -10,6 +10,7 @@ packaging/android/build/
 packaging/web/dist/
 docs/static/app/
 packaging/ios/build/
+packaging/macos/build/
 
 # Signing certificates, keys and profiles: never commit these.
 apple-cert/

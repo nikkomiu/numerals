@@ -143,6 +143,8 @@ pub fn add_recent(file: &Path) {
     if cfg!(target_arch = "wasm32") {
         return;
     }
+    #[cfg(all(target_os = "macos", feature = "app-store"))]
+    crate::bookmarks::remember(file);
     let _lock = settings_lock();
     let path = settings_path();
     let mut s = Settings::load_from(&path);
@@ -293,9 +295,17 @@ pub fn relaunch(replaced: &[&str]) -> std::io::Result<()> {
         }
         keep.push(a);
     }
-    std::process::Command::new(std::env::current_exe()?)
-        .args(keep)
-        .spawn()?;
+    let exe = std::env::current_exe()?;
+    // A sandboxed app cannot run its own executable: ask the system for a new instance.
+    let mut cmd = match exe.ancestors().nth(3) {
+        Some(bundle) if cfg!(feature = "app-store") => {
+            let mut open = std::process::Command::new("/usr/bin/open");
+            open.arg("-n").arg(bundle).arg("--args");
+            open
+        }
+        _ => std::process::Command::new(&exe),
+    };
+    cmd.args(keep).spawn()?;
     std::process::exit(0);
 }
 
@@ -480,6 +490,8 @@ pub fn queue_plugin_prefs(prefs: &UiPrefs) {
 /// Run the standalone app. Returns false if the audio backend or window failed.
 #[cfg(feature = "standalone")]
 pub fn run() -> bool {
+    #[cfg(all(target_os = "macos", feature = "app-store"))]
+    crate::bookmarks::restore();
     let mut argv = std::env::args();
     let program = argv.next().unwrap_or_else(|| "numerals".into());
     let user: Vec<String> = argv.collect();

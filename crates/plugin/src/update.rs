@@ -12,6 +12,10 @@ use std::time::Duration;
 /// This build's version, such as `0.2.0-beta.2+sha.1a2b3c4`.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
+/// Whether an app store delivers this build's updates. Stores do not allow an app to point
+/// elsewhere for them.
+pub const FROM_STORE: bool = cfg!(any(target_os = "ios", feature = "app-store"));
+
 /// The version without the commit: a release's is its tag's.
 pub fn release_version() -> &'static str {
     CURRENT.split('+').next().unwrap_or(CURRENT)
